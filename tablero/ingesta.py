@@ -40,7 +40,8 @@ class Ingestor:
     def info_consolidado(self):
         """Para el tablero: de dónde sale hoy el consolidado y, en modo sombra, cuánto difiere la base del Excel."""
         return {"modo": config.FUENTE_CONSOLIDADO, "vista": config.VISTA_CONSOLIDADO,
-                "respaldo": self.estado["consolidado"].get("respaldo"), "sombra": self.sombra}
+                "respaldo": self.estado["consolidado"].get("respaldo"), "sombra": self.sombra,
+                "complemento": self.estado["consolidado"].get("complemento") if config.FUENTE_CONSOLIDADO == "BD" else None}
 
     def _ruta(self, fuente):
         e = self.estado[fuente]
@@ -171,6 +172,7 @@ class Ingestor:
             return fallo(f"No se pudo leer {origen}: {type(ex).__name__}: {ex}")
         huella = extra.get("huella")
         ultimo = self._ultimo_ok(fuente)
+        e["complemento"] = extra.get("complemento")
         if ultimo and huella and ultimo["sha256"] == huella and not forzar:
             e["error"] = e["respaldo"] = None
             return False

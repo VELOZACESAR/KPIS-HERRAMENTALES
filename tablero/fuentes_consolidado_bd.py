@@ -103,11 +103,21 @@ def _tabla(filas, mapa, columnas):
     return [f for f in salida if f[columnas.index("orden")] is not None]
 
 
+def _congelado():
+    """Si el Excel ya no está: lo último bueno que quedó cargado (puesto, plano... por llave y los rechazos), para que esas
+    tarjetas se queden quietas con su último dato en vez de quedar en blanco o en cero."""
+    cols = COLUMNAS_CONSOLIDADO
+    filas = db.consultar(f"SELECT {', '.join(cols)} FROM cesar.aceros_consolidado ORDER BY fila")
+    rech = db.consultar(f"SELECT {', '.join(COLUMNAS_RECHAZOS)} FROM cesar.aceros_rechazos ORDER BY fila")
+    return {"por_llave": {k: {c: f[c] for c in COMPLEMENTO} for k, f in _por_llave(filas).items()},
+            "rechazos": [tuple(r[c] for c in COLUMNAS_RECHAZOS) for r in rech], "congelado": True}
+
+
 def _excel():
-    """Lo que la base todavía no trae, sacado del Excel (se relee solo si el archivo cambió). None si ya no está."""
+    """Lo que la base todavía no trae, sacado del Excel (se relee solo si el archivo cambió). Sin Excel: lo último cargado."""
     ruta = config.ruta_fuente("consolidado")
     if ruta is None or not ruta.exists():
-        return None
+        return _congelado()
     st = ruta.stat()
     firma = (str(ruta), st.st_mtime, st.st_size)
     if _cache_excel["firma"] != firma:
@@ -172,15 +182,19 @@ def leer_consolidado_bd(_ruta=None):
 def _leer_consolidado_bd():
     filas, mapa = _leer(config.VISTA_CONSOLIDADO, OBLIGATORIAS)
     consolidado, ex = _completar(_tabla(filas, mapa, COLUMNAS_CONSOLIDADO), mapa)
-    if config.VISTA_CONSOLIDADO_RECHAZOS and _existe(config.VISTA_CONSOLIDADO_RECHAZOS):
+    rechazos_de_bd = bool(config.VISTA_CONSOLIDADO_RECHAZOS and _existe(config.VISTA_CONSOLIDADO_RECHAZOS))
+    if rechazos_de_bd:
         rech, mapa_r = _leer(config.VISTA_CONSOLIDADO_RECHAZOS, OBLIGATORIAS_RECHAZOS)
         rechazos = _tabla(rech, mapa_r, COLUMNAS_RECHAZOS)
     else:   # la hoja RECHAZOS todavía no tiene espejo en la base
         ex = ex if ex is not None else _excel()
         rechazos = list(ex["rechazos"]) if ex else []
     actualizado = [r[mapa["actualizado"]] for r in filas if "actualizado" in mapa and r[mapa["actualizado"]]]
+    faltan = [c for c in COMPLEMENTO if c not in mapa] + ([] if rechazos_de_bd else ["hoja RECHAZOS"])
     extra = {"huella": hashlib.sha256(repr((consolidado, rechazos)).encode("utf-8")).hexdigest(),
-             "origen": config.VISTA_CONSOLIDADO, "modificado": max(actualizado) if actualizado else None}
+             "origen": config.VISTA_CONSOLIDADO, "modificado": max(actualizado) if actualizado else None,
+             # qué no trae la base y de dónde salió: "excel" (vivo) o "congelado" (el Excel ya no está: último dato bueno)
+             "complemento": {"faltan": faltan, "de": "congelado" if ex and ex.get("congelado") else "excel"} if faltan else None}
     return {"cesar.aceros_consolidado": (COLUMNAS_CONSOLIDADO, consolidado),
             "cesar.aceros_rechazos": (COLUMNAS_RECHAZOS, rechazos)}, extra
 
