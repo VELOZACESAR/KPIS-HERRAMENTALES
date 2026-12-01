@@ -18,6 +18,7 @@ from . import config, db
 from .db import ahora
 from .excel import copia_temporal, sha256
 from .fuentes import LECTORES
+from .fuentes_consolidado_bd import comparar_sombra, leer_consolidado_bd
 
 log = logging.getLogger("tablero.ingesta")
 
@@ -25,6 +26,7 @@ SEGUNDOS_QUIETO = 8
 CAIDA_MAXIMA = 0.5
 SEGUNDOS_REDESCUBRIR = 600
 REVISIONES_AUSENTE = 3
+SEGUNDOS_SOMBRA = 600
 
 
 class Ingestor:
@@ -33,6 +35,12 @@ class Ingestor:
         self.lock = threading.Lock()
         self.version = 0
         self.estado = {k: {"ruta": None, "visto": None, "error": None, "buscado": 0} for k in LECTORES}
+        self.sombra, self._sombra_t = None, 0
+
+    def info_consolidado(self):
+        """Para el tablero: de dónde sale hoy el consolidado y, en modo sombra, cuánto difiere la base del Excel."""
+        return {"modo": config.FUENTE_CONSOLIDADO, "vista": config.VISTA_CONSOLIDADO,
+                "respaldo": self.estado["consolidado"].get("respaldo"), "sombra": self.sombra}
 
     def _ruta(self, fuente):
         e = self.estado[fuente]
@@ -55,6 +63,14 @@ class Ingestor:
                     self._registrar_error(fuente, None, None, f"{type(e).__name__}: {e}")
             if cargadas:
                 self.version += 1
+        if config.FUENTE_CONSOLIDADO == "SOMBRA" and time.time() - self._sombra_t >= SEGUNDOS_SOMBRA:
+            self._sombra_t = time.time()
+            try:
+                self.sombra = {**comparar_sombra(), "hora": ahora().isoformat()}
+                log.info("Sombra del consolidado: %s", {k: v for k, v in self.sombra.items() if "ejemplos" not in k})
+            except Exception as ex:
+                self.sombra = {"error": f"{type(ex).__name__}: {ex}", "hora": ahora().isoformat()}
+                log.warning("Sombra del consolidado: %s", self.sombra["error"])
         if cargadas and self.al_cargar:
             try:
                 self.al_cargar(cargadas)
@@ -66,6 +82,12 @@ class Ingestor:
         if fuente in config.FUENTES_BD:
             return self._revisar_bd(fuente, forzar)
         e = self.estado[fuente]
+        if fuente == "consolidado" and config.FUENTE_CONSOLIDADO == "BD":
+            cargo = self._revisar_bd(fuente, forzar, lector=leer_consolidado_bd, origen=config.VISTA_CONSOLIDADO,
+                                     respaldo=True)
+            if cargo is not None:
+                return cargo
+            # la vista falló: se sigue con el Excel (e["respaldo"] dice por qué) para que nada se quede congelado
         ruta = self._ruta(fuente)
         if ruta is None or not ruta.exists():
             # OneDrive borra y vuelve a crear el archivo al sincronizar un cambio: se espera antes de dar la alarma.
@@ -122,35 +144,46 @@ class Ingestor:
             except OSError:
                 pass
 
-    def _revisar_bd(self, fuente, forzar):
-        """Fuente que no es un Excel: se lee de otra app/base con su lector (hoy: Logos desde la app Herramienta Logos).
-        No hay archivo ni ruta: el lector devuelve la huella de los datos en extra['huella'] y el origen para el registro."""
+    def _revisar_bd(self, fuente, forzar, lector=None, origen=None, respaldo=False):
+        """Fuente que no es un Excel: se lee de otra app/base con su lector (Logos desde la app Herramienta Logos; el
+        consolidado desde la vista del Planificador si FUENTE_CONSOLIDADO=BD). No hay archivo ni ruta: el lector devuelve
+        la huella de los datos en extra['huella'] y el origen para el registro.
+        Con respaldo=True una falla no se registra como error: devuelve None para que se lea el Excel en su lugar."""
         e = self.estado[fuente]
-        origen = config.FUENTES_BD[fuente]
+        origen = origen or config.FUENTES_BD[fuente]
+        lector = lector or LECTORES[fuente]
         inicio = dt.datetime.now()
+
+        def fallo(mensaje, huella=None):
+            if not respaldo:
+                self._registrar_error(fuente, origen, huella, mensaje)
+                return False
+            if e.get("respaldo") != mensaje:
+                log.warning("%s: %s. Se usa el Excel de respaldo.", fuente, mensaje)
+                if not e.get("respaldo"):
+                    e["visto"] = None   # que el Excel se vuelva a cargar aunque no haya cambiado
+            e["respaldo"] = mensaje
+            return None
+
         try:
-            tablas, extra = LECTORES[fuente](None)
+            tablas, extra = lector(None)
         except Exception as ex:
-            self._registrar_error(fuente, origen, None,
-                                  f"No se pudo leer {origen}: {type(ex).__name__}: {ex}")
-            return False
+            return fallo(f"No se pudo leer {origen}: {type(ex).__name__}: {ex}")
         huella = extra.get("huella")
         ultimo = self._ultimo_ok(fuente)
         if ultimo and huella and ultimo["sha256"] == huella and not forzar:
-            e["error"] = None
+            e["error"] = e["respaldo"] = None
             return False
         total = sum(len(f) for _, f in tablas.values())
         previas = ultimo["filas"] if ultimo else 0
         if previas > 50 and total < previas * CAIDA_MAXIMA and not forzar:
-            self._registrar_error(fuente, origen, huella,
-                                  f"{origen} trae {total} filas y el último cargue bueno tenía {previas}. "
-                                  "No se cargó para no perder información.")
-            return False
+            return fallo(f"{origen} trae {total} filas y el último cargue bueno tenía {previas}. "
+                         "No se cargó para no perder información.", huella)
         modificado = extra.get("modificado") or inicio
         if isinstance(modificado, dt.datetime):
             modificado = modificado.replace(microsecond=0)
         self._cargar(fuente, origen, huella, modificado, inicio, tablas, extra, total)
-        e["error"] = None
+        e["error"] = e["respaldo"] = None
         log.info("%s cargado desde %s: %s filas en %.1fs", fuente, origen, total,
                  (dt.datetime.now() - inicio).total_seconds())
         return True

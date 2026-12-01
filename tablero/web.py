@@ -42,7 +42,8 @@ def crear_app(ingestor):
         datos = tablero.obtener(ingestor.version, fecha=fecha)
         sin_hora = {k: v for k, v in datos.items() if k != "generado"}
         firma = hashlib.md5(json.dumps(sin_hora, sort_keys=True, default=str).encode()).hexdigest()
-        return _json({**datos, "firma": firma, "edicion_con_clave": bool(config.CLAVE_EDICION)})
+        return _json({**datos, "firma": firma, "edicion_con_clave": bool(config.CLAVE_EDICION),
+                      "origen_consolidado": ingestor.info_consolidado()})
 
     @app.put("/api/manual/<clave>")
     def api_manual(clave):

@@ -91,6 +91,14 @@ FUENTES = {
 # Los indicadores de Logos los publica la app Herramienta Logos (herramienta_logos) en el esquema HRRM de esta base.
 FUENTES_BD = {"logos": "Herramienta Logos (app)"}
 
+# El Excel consolidado de aceros va a morir (CEREBRO: Consolidado_Excel_Temporal). Interruptor:
+#   EXCEL  = se lee el Excel (como siempre)
+#   SOMBRA = se lee el Excel y cada 10 min se compara con la vista de la base (diferencias al final del tablero)
+#   BD     = se lee la vista; si falla, no existe o trae muchas menos filas, se vuelve solo al Excel y se avisa
+FUENTE_CONSOLIDADO = (_env("FUENTE_CONSOLIDADO", "EXCEL") or "EXCEL").strip().upper()
+VISTA_CONSOLIDADO = _env("VISTA_CONSOLIDADO", "ASIGFEC.VW_CONSOLIDADO")
+VISTA_CONSOLIDADO_RECHAZOS = _env("VISTA_CONSOLIDADO_RECHAZOS", "ASIGFEC.VW_CONSOLIDADO_RECHAZOS")
+
 CARPETAS_IGNORADAS = {"archivos de chat de microsoft teams", "papelera", "$recycle.bin"}
 
 

@@ -1275,6 +1275,22 @@ function irA(id, mantenerScroll=false){
 }
 
 // ---------------------------------------------------------------- render
+// El Excel consolidado va a morir: FUENTE_CONSOLIDADO (EXCEL / SOMBRA / BD) dice de dónde se lee; en sombra se muestra
+// cuánto difiere la vista de la base contra el Excel.
+function origenConsolidadoHTML(f, O){
+  if(!O) return '';
+  const desdeBD = !/\.xls/i.test(f.archivo || '.xls');
+  let h = `<div style="margin-top:4px">Origen: <b>${desdeBD ? 'base de datos · ' + esc(O.vista) : 'Excel'}</b> · modo ${esc(O.modo)}</div>`;
+  const S = O.sombra;
+  if(S && S.error) h += `<div class="err">Sombra (${fHora(S.hora)}): ${esc(S.error)}</div>`;
+  else if(S){
+    const dist = Object.entries(S.distintos || {}).map(([c, n]) => `${esc(c)} ${fmt(n)}`).join(' · ');
+    h += `<div style="margin-top:4px">Sombra ${fHora(S.hora)}: ${S.cuadra ? '<b style="color:var(--ok)">✓ la base cuadra con el Excel</b>'
+      : `<b style="color:var(--near)">difiere</b> · Excel ${fmt(S.filas_excel)} / base ${fmt(S.filas_bd)} filas · solo en Excel ${fmt(S.solo_excel)} · solo en base ${fmt(S.solo_bd)}${dist ? ' · distintos: ' + dist : ''}`}
+      · rechazos ${fmt(S.rechazos_excel)} / ${fmt(S.rechazos_bd)}</div>`;
+  }
+  return h;
+}
 const NOMBRE_FUENTE = {consolidado:'Consolidado inventario de aceros', pedidos:'Control de pedidos', x5:'Inventario Aceros X5', fila_moldes:'Fila de moldes',
   logos:'Herramienta Logos (app)', vitrojet:'INVENTARIO VITROJET', pasta_plata:'Archivos Pasta de Plata', indicadores_diarios:'Indicadores diarios'};
 function render(){
@@ -1306,6 +1322,8 @@ function render(){
   let avisos = '';
   Object.entries(F).filter(([k, f]) => f.estado === 'error').forEach(([k, f]) =>
     avisos += `<div class="aviso warn">⚠ <span><b>${esc(NOMBRE_FUENTE[k] || k)}</b>: ${esc(f.mensaje)}${f.ultimo_ok ? ` Se muestran los datos del último cargue bueno (${fHora(f.ultimo_ok)}).` : ''}</span></div>`);
+  const OC = D.origen_consolidado || {};
+  if(!REPORTE && OC.respaldo) avisos += `<div class="aviso warn">⚠ <span><b>Consolidado de aceros</b>: debería leerse de la base (${esc(OC.vista)}) pero falló, así que se está usando el Excel de respaldo. Motivo: ${esc(OC.respaldo)}</span></div>`;
   ((!REPORTE && A && A.fechas_raras) || []).forEach(x => avisos += `<div class="aviso warn">⚠ <span><b>Consolidado inventario de aceros</b>: ${fmt(x.n)} aceros de <b>${esc(x.operario)}</b> tienen fecha de fabricación <b>${x.fecha.split('-').reverse().join('/')}</b> (en el futuro, ¿fecha mal digitada?, filas ${x.desde} a ${x.hasta} del Excel). No se cuentan en ningún día hasta que se corrija la fecha.</span></div>`);
   (D.errores||[]).forEach(e => avisos += `<div class="aviso err">✖ <span>No se pudo calcular: ${esc(e)}</span><button class="reintentar" onclick="cargar(true)">${t('reintentar')}</button></div>`);
 
@@ -1323,7 +1341,8 @@ function render(){
   $('#pie').innerHTML = `<h2 class="sec">${t('fuentes')}</h2>
     <div class="fuentes">${Object.keys(NOMBRE_FUENTE).map(k => { const f = F[k] || {};
       return `<div class="fuente"><b>${esc(NOMBRE_FUENTE[k])} <span class="chip ${f.estado==='ok'?'ok':f.ultimo_ok?'near':'bad'}">${f.estado==='ok'?'✓ OK':f.ultimo_ok?'● Con aviso':'✖ Sin datos'}</span></b>
-        ${f.modificado ? `${k === 'logos' ? 'Publicado por la app' : 'Guardado en SharePoint'}: ${fHora(f.modificado)}<br>` : ''}${f.ultimo_ok ? `Cargado a la base: ${fHora(f.ultimo_ok)} · ${fmt(f.filas)} filas` : ''}
+        ${f.modificado ? `${k === 'logos' || !/\.xls/i.test(f.archivo || '.xls') ? 'Publicado por la app' : 'Guardado en SharePoint'}: ${fHora(f.modificado)}<br>` : ''}${f.ultimo_ok ? `Cargado a la base: ${fHora(f.ultimo_ok)} · ${fmt(f.filas)} filas` : ''}
+        ${k === 'consolidado' ? origenConsolidadoHTML(f, D.origen_consolidado) : ''}
         ${f.mensaje ? `<div class="err">${esc(f.mensaje)}</div>` : ''}</div>`; }).join('')}
       <div class="fuente"><b>Control Inventarios (mantenimiento) <span class="chip ${D.mantenimiento?'ok':'bad'}">${D.mantenimiento?'✓ En vivo':'✖ Sin conexión'}</span></b>AGP_Ingenieria · AppControlInventarios_ManttoHead</div>
       ${fuentePlanHornos(D.plan_hornos)}
