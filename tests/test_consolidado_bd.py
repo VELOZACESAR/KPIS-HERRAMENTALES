@@ -24,6 +24,29 @@ def consultar_vistas(sql, *params):
 class ConsolidadoDesdeLaBase(unittest.TestCase):
     """Cuando muera el Excel consolidado, Aceros se llena desde las vistas del Planificador con las mismas columnas."""
 
+    def setUp(self):
+        fc._cache_bd.update(marca=None, resultado=None)
+        for nombre, valor in (("_marca", None), ("_excel", None), ("_existe", True)):
+            p = mock.patch.object(fc, nombre, return_value=valor)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_tabla_espejo_filtra_inactivos_y_completa_con_el_excel(self):
+        espejo = [dict(FILA_VISTA, Activo=True, Entrega=FILA_VISTA["EntregaProduccion"]),
+                  dict(FILA_VISTA, Fila=8, Orden=999, Activo=False)]
+        for f in espejo:
+            del f["EntregaProduccion"], f["PuestoTrabajo"]
+        excel = {"por_llave": {("11291277", "600123", 1): {c: None for c in fc.COMPLEMENTO} | {"puesto_trabajo": "02CNC"}},
+                 "rechazos": [(5, "11291277", None, "600123", "A-01", None, "P-9", dt.date(2026, 11, 21))]}
+        with mock.patch.object(fc.db, "consultar", return_value=espejo), \
+                mock.patch.object(fc, "_existe", return_value=False), mock.patch.object(fc, "_excel", return_value=excel):
+            tablas, _ = fc.leer_consolidado_bd()
+        cols, filas = tablas["cesar.aceros_consolidado"]
+        self.assertEqual(len(filas), 1)
+        f = dict(zip(cols, filas[0]))
+        self.assertEqual((f["entrega_produccion"], f["puesto_trabajo"]), (dt.date(2026, 11, 19), "02CNC"))
+        self.assertEqual(tablas["cesar.aceros_rechazos"][1], excel["rechazos"])
+
     def test_mapea_la_vista_a_las_mismas_columnas_del_excel(self):
         with mock.patch.object(fc.db, "consultar", side_effect=consultar_vistas):
             tablas, extra = fc.leer_consolidado_bd()
