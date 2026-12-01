@@ -157,17 +157,33 @@ def _existe(nombre):
 _cache_bd = {"marca": None, "resultado": None}
 
 
+MARCAS = ["ActualizadoEn", "CreadoEn", "CopiadoEn"]
+_columnas_marca = {}
+
+
+def _marca_de(vista):
+    if vista not in _columnas_marca:
+        cols = {r["c"] for r in db.consultar("SELECT name AS c FROM sys.columns WHERE object_id = OBJECT_ID(?)", _vista(vista))}
+        _columnas_marca[vista] = (bool(cols), [c for c in MARCAS if c in cols])
+    cols, usar = _columnas_marca[vista]
+    if not cols or not usar:
+        raise ValueError(f"{vista} no tiene columna de última actualización")
+    r = db.consultar(f"SELECT COUNT(*) AS n, {', '.join(f'MAX({c}) AS {c}' for c in usar)} FROM {_vista(vista)}")[0]
+    return tuple(r.values())
+
+
 def _marca():
-    """Huella barata de la tabla/vista (cantidad y última actualización): si no cambió ni el Excel del complemento, no se
+    """Huella barata de las vistas (cantidad y última actualización): si no cambiaron ni el Excel del complemento, no se
     vuelven a bajar las ~6.600 filas cada minuto (la base es compartida y pequeña)."""
     try:
-        r = db.consultar(f"SELECT COUNT(*) AS n, MAX(ActualizadoEn) AS a, MAX(CreadoEn) AS c "
-                         f"FROM {_vista(config.VISTA_CONSOLIDADO)}")[0]
+        marca = [config.VISTA_CONSOLIDADO, _marca_de(config.VISTA_CONSOLIDADO)]
+        if config.VISTA_CONSOLIDADO_RECHAZOS and _existe(config.VISTA_CONSOLIDADO_RECHAZOS):
+            marca.append(_marca_de(config.VISTA_CONSOLIDADO_RECHAZOS))
     except Exception:
-        return None   # la vista no tiene esas columnas: se lee completa
+        return None   # sin columna de actualización: se lee completa
     ruta = config.ruta_fuente("consolidado")
     st = ruta.stat() if ruta and ruta.exists() else None
-    return (config.VISTA_CONSOLIDADO, r["n"], r["a"], r["c"], st and (st.st_mtime, st.st_size))
+    return tuple(marca) + (st and (st.st_mtime, st.st_size),)
 
 
 def leer_consolidado_bd(_ruta=None):
