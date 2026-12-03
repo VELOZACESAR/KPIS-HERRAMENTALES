@@ -1,11 +1,16 @@
 """Indicadores de aceros a partir de cesar.aceros_consolidado / aceros_rechazos / pedidos_corte / x5_inventario.
-Las reglas son las mismas del tablero original de Herramentales; solo cambió de dónde salen los datos."""
+Las reglas son las mismas del tablero original de Herramentales; solo cambió de dónde salen los datos.
+Fabricados (fecha y matricero) y capacidad vienen del Planificador y de la app de Fabricación (fuentes_planificador)."""
 import datetime as dt
+import logging
 import re
 from collections import defaultdict
 
 from . import db
+from . import fuentes_planificador as planificador
 from .excel import norm
+
+log = logging.getLogger("tablero.aceros")
 
 PUESTOS = [("01CORTE", "Corte"), ("02CNC", "CNC"), ("03SERIG", "Serigrafía"), ("04SER_VT", "Vitrificado"),
            ("05EMPAL", "Empalme"), ("06CURVAD", "Curvado"), ("07RECORT", "Recorte")]
@@ -31,6 +36,8 @@ def calcular(hoy, R):
     filas = db.consultar("""SELECT fila, orden, zhal, acero, vehiculo, pieza, corte, material, entrega_produccion,
                                    puesto_trabajo, fecha_fabricacion, operario
                             FROM cesar.aceros_consolidado ORDER BY fila""")
+    reglas_pts = planificador.reglas_puntos()
+    sobrantes, fab_info = _unir_fabricacion(filas, hoy)
     fab_events, fila_pend, compromisos, comp_detalle = [], [], [], []
     # fechas de fabricación en el futuro (ej. 19/12 digitado en vez de 19/11): no cuentan en ningún día, se avisan
     fechas_raras = defaultdict(list)
@@ -68,10 +75,25 @@ def calcular(hoy, R):
                 comp_detalle.append({"entrega": entrega, "hecho": hecho, "mat": mat, "orden": r["orden"], "acero": r["acero"],
                                      "vehiculo": r["vehiculo"], "fab": fab.isoformat() if fab else None, "puesto": puesto})
         if fab and tipo_op != "excluido" and not nmi and not cancelado:
-            fab_events.append({"fecha": fab, "mat": mat, "eq": eq, "op": nombre_op, "rechazo": "RECHAZ" in corte.upper()})
+            fab_events.append({"fecha": fab, "mat": mat, "eq": eq, "op": None if r.get("_sin_persona") else nombre_op,
+                               "rechazo": "RECHAZ" in corte.upper(),
+                               "pts": planificador.puntos(r["acero"], r["material"], r["pieza"], reglas_pts)})
         if not nmi:
             por_orden[r["orden"]].append({"entrega": entrega, "fab": fab, "op": r["operario"], "puesto": puesto, "mat": mat,
                                           "corte": corte, "zhal": r["zhal"], "acero": r["acero"], "vehiculo": r["vehiculo"]})
+
+    # registrados en la app de Fabricación que no tienen fila en el consolidado: también son producción
+    for a in sobrantes:
+        if a["fecha"] <= hoy:
+            mat = R.material(a["material"])
+            fab_events.append({"fecha": a["fecha"], "mat": mat, "eq": R.factor(mat, None), "op": a["persona"], "rechazo": False,
+                               "pts": planificador.puntos(a["acero"], a["material"], None, reglas_pts)})
+
+    # Capacidad del Planificador (en puntos): desde su primer día con jornadas manda y deja de ser manual. Lo fabricado
+    # se compara contra ella en puntos (cmp); los días anteriores siguen en aceros contra la capacidad que se escribía.
+    cap_plan = planificador.capacidad()
+    cap_desde = min(cap_plan) if cap_plan else None
+    cmp_de = lambda ev, d: round(sum(e["pts"] for e in ev), 1) if cap_desde and d >= cap_desde else len(ev)
 
     prod_por_dia = defaultdict(list)
     for e in fab_events:
@@ -96,6 +118,7 @@ def calcular(hoy, R):
         ev = prod_por_dia.get(d, [])
         diaria.append({"fecha": d.isoformat(), "segs": segs(ev), "total": len(ev), "hoy": d == hoy,
                        "eq": round(sum(e["eq"] for e in ev), 1), "lab": es_laboral(d),
+                       "pts": round(sum(e["pts"] for e in ev), 1), "cmp": cmp_de(ev, d),
                        "nota": "Festivo" if d in R.festivos else ("Domingo" if d.weekday() == 6 else "")})
         d += dt.timedelta(days=1)
 
@@ -106,25 +129,35 @@ def calcular(hoy, R):
             d += dt.timedelta(days=1)
         return n
 
+    def comparable(ev):
+        """Lo fabricado de un periodo en la unidad de su capacidad: puntos los días del Planificador, aceros antes."""
+        por_dia = defaultdict(list)
+        for e in ev:
+            por_dia[e["fecha"]].append(e)
+        return round(sum(cmp_de(x, d) for d, x in por_dia.items()), 1)
+
+    def periodo(ev, ini, fin):
+        de_hoy = [e for e in ev if e["fecha"] == hoy]
+        return {"segs": segs(ev), "total": len(ev), "eq": round(sum(e["eq"] for e in ev), 1),
+                "pts": round(sum(e["pts"] for e in ev), 1), "cmp": comparable(ev),
+                "meta": dias_lab(ini, fin) * meta_dia, "dias_lab": dias_lab(ini, fin),
+                "hoy_total": len(de_hoy), "hoy_cmp": comparable(de_hoy), "en_curso": fin >= hoy or fin > ayer}
+
     semanal = []
     for k in range(11, -1, -1):
         ini = lunes_hoy - dt.timedelta(weeks=k)
         fin = ini + dt.timedelta(days=6)
         ev = [e for e in fab_events if ini <= e["fecha"] <= min(fin, hoy)]
         semanal.append({"etiqueta": f"Sem {ini.isocalendar()[1]}", "desde": ini.isoformat(), "hasta": fin.isoformat(),
-                        "segs": segs(ev), "total": len(ev), "eq": round(sum(e["eq"] for e in ev), 1),
-                        "meta": dias_lab(ini, fin) * meta_dia, "dias_lab": dias_lab(ini, fin),
-                        "dias_lab_total": sum(es_laboral(ini + dt.timedelta(days=j)) for j in range(7)),
-                        "hoy_total": sum(1 for e in ev if e["fecha"] == hoy), "en_curso": fin >= hoy or fin > ayer})
+                        **periodo(ev, ini, fin),
+                        "dias_lab_total": sum(es_laboral(ini + dt.timedelta(days=j)) for j in range(7))})
     mensual = []
     for mes in range(1, hoy.month + 1):
         ini = dt.date(hoy.year, mes, 1)
         fin = dt.date(hoy.year + (mes == 12), mes % 12 + 1, 1) - dt.timedelta(days=1)
         ev = [e for e in fab_events if ini <= e["fecha"] <= min(fin, hoy)]
         mensual.append({"etiqueta": ini.strftime("%m"), "desde": ini.isoformat(), "hasta": fin.isoformat(),
-                        "segs": segs(ev), "total": len(ev), "eq": round(sum(e["eq"] for e in ev), 1),
-                        "meta": dias_lab(ini, fin) * meta_dia, "dias_lab": dias_lab(ini, fin),
-                        "hoy_total": sum(1 for e in ev if e["fecha"] == hoy), "en_curso": fin >= hoy or fin > ayer})
+                        **periodo(ev, ini, fin)})
 
     comp_dia = defaultdict(lambda: {"total": 0, "hechos": 0, "tarde": 0, "cancelados": 0, "segs": defaultdict(int),
                                     "segs_tarde": defaultdict(int), "entregas": defaultdict(int)})
@@ -174,6 +207,7 @@ def calcular(hoy, R):
 
     dias_con_prod = sorted((d for d in prod_por_dia if d <= ayer), reverse=True)[:dias_prom]
     prom = sum(len(prod_por_dia[d]) for d in dias_con_prod) / len(dias_con_prod) if dias_con_prod else 0
+    prom_cmp = sum(cmp_de(prod_por_dia[d], d) for d in dias_con_prod) / len(dias_con_prod) if dias_con_prod else 0
 
     personas = defaultdict(lambda: {"ayer": 0, "ayer_eq": 0.0, "semana": 0, "dias": set()})
     for e in fab_events:
@@ -218,15 +252,22 @@ def calcular(hoy, R):
     fab_30 = [e for e in fab_events if hace30 <= e["fecha"] <= ayer]
 
     ev_ayer = prod_por_dia.get(ayer, [])
-    por_matricero = defaultdict(lambda: {"n": 0, "eq": 0.0, "segs": defaultdict(int)})
+    por_matricero = defaultdict(lambda: {"n": 0, "eq": 0.0, "pts": 0.0, "segs": defaultdict(int)})
     for e in ev_ayer:
         m = por_matricero[e["op"] or "Sin matricero registrado"]
         m["n"] += 1
         m["eq"] += e["eq"]
+        m["pts"] += e["pts"]
         m["segs"][e["mat"]] += 1
-    matriceros_ayer = sorted([{"nombre": k, "n": v["n"], "eq": round(v["eq"], 1), "segs": dict(v["segs"])}
-                              for k, v in por_matricero.items()],
-                             key=lambda x: (x["nombre"] == "Sin matricero registrado", -x["n"]))
+    # capacidad de cada persona ese día según el Planificador (puntos); el nombre se cruza normalizado (tildes, mayúsculas)
+    cap_personas = {norm(n): v for n, v in (cap_plan.get(ayer) or {}).get("personas", {}).items()}
+    matriceros_ayer = [{"nombre": k, "n": v["n"], "eq": round(v["eq"], 1), "pts": round(v["pts"], 1),
+                        "segs": dict(v["segs"]), "cap": cap_personas.get(norm(k))} for k, v in por_matricero.items()]
+    # quien tenía jornada y no registró nada también sale (en 0): si no, su capacidad no pesaría en el total
+    con_registro = {norm(m["nombre"]) for m in matriceros_ayer}
+    matriceros_ayer += [{"nombre": n, "n": 0, "eq": 0, "pts": 0, "segs": {}, "cap": v}
+                        for n, v in (cap_plan.get(ayer) or {}).get("personas", {}).items() if norm(n) not in con_registro]
+    matriceros_ayer.sort(key=lambda x: (x["nombre"] == "Sin matricero registrado", -x["n"]))
     return {
         "fechas_raras": [{"fecha": f.isoformat(), "operario": op, "n": len(fl), "desde": min(fl), "hasta": max(fl)}
                          for (f, op), fl in sorted(fechas_raras.items())],
@@ -249,7 +290,7 @@ def calcular(hoy, R):
         "kpis": {
             "fila": len(fila_pend), "dias_fila": dias_fila, "fila_nmi": fila_nmi,
             "vencidos": fila_buckets[0]["total"],
-            "productividad": round(prom, 1), "dias_prom": dias_prom,
+            "productividad": round(prom, 1), "productividad_cmp": round(prom_cmp, 1), "dias_prom": dias_prom,
             "retenidas": sum(c["n"] for c in cuellos_out),
             "pct_rechazo_30": round(100 * sum(e["rechazo"] for e in fab_30) / len(fab_30), 1) if fab_30 else 0,
             "rechazos_30": len(rech_30),
@@ -261,7 +302,59 @@ def calcular(hoy, R):
                          for x in sorted(rechazos, key=lambda x: x["fecha"], reverse=True)
                          if x["fecha"] >= lunes_ayer - dt.timedelta(weeks=11)],
         "avisos": [],
+        # capacidad del Planificador (puntos) por día; los días anteriores a cap_desde usan la capacidad que se escribía
+        "capacidad_plan": {d.isoformat(): v["puntos"] for d, v in sorted(cap_plan.items())},
+        "capacidad_personas": {d.isoformat(): v["personas"] for d, v in sorted(cap_plan.items())},
+        "capacidad_desde": cap_desde.isoformat() if cap_desde else None,
+        "fabricacion": fab_info,
+        "en_fabricacion": _en_fabricacion(hoy, R),
     }
+
+
+def _en_fabricacion(hoy, R):
+    try:
+        filas = planificador.en_fabricacion()
+    except Exception:
+        log.exception("No se pudo leer lo que está en fabricación")
+        return None
+    mats = defaultdict(int)
+    for r in filas:
+        mats[R.material(r["Material"])] += 1
+    limite = dt.datetime.combine(hoy - dt.timedelta(days=3), dt.time())
+    return {"n": len(filas), "materiales": dict(mats), "viejos": sum(1 for r in filas if r["CreadoEn"] and r["CreadoEn"] < limite)}
+
+
+def _unir_fabricacion(filas, hoy):
+    """Pone en las filas del consolidado lo que registraron los matriceros en la app de Fabricación (fecha y quién),
+    que manda desde FABRICACION_DESDE (decisión de Andrés 2026-12-02: es el registro real; la fecha del Excel venía
+    prellenada y desde el Día D ya ni se llena). Cruce por OP + ZHAL; si una OP + ZHAL tiene varias filas (rechazos),
+    los registros van en orden de fecha a las filas en orden de la hoja que no estaban hechas antes de esa fecha.
+    Devuelve (registros sin fila en el consolidado, resumen para el tablero)."""
+    try:
+        app = planificador.fabricados_app()
+    except Exception:
+        log.exception("No se pudo leer la app de Fabricación: se usa solo el consolidado")
+        return [], {"ok": False}
+    desde = planificador.fabricacion_desde()
+    por_llave = defaultdict(list)
+    for a in app:
+        if a["op"] or a["zhal"]:   # sin OP ni ZHAL no se sabe qué acero es (pruebas del arranque)
+            por_llave[(a["op"] or "", a["zhal"] or "")].append(a)
+    cruzados = 0
+    for r in filas:
+        lista = por_llave.get((str(r["orden"] or "").strip(), str(r["zhal"] or "").strip()))
+        if not lista or _cancelado(r["operario"]):
+            continue
+        if r["fecha_fabricacion"] and r["operario"] and r["fecha_fabricacion"] < desde:
+            continue   # hecha antes de que existiera la app: es otra fabricación de esa OP + ZHAL
+        a = lista.pop(0)
+        r["fecha_fabricacion"] = a["fecha"]
+        r["operario"] = a["persona"] or r["operario"] or "Registrado en Fabricación"
+        r["_sin_persona"] = not a["persona"]
+        cruzados += 1
+    sobrantes = [a for lista in por_llave.values() for a in lista]
+    return sobrantes, {"ok": True, "desde": desde.isoformat(), "registros": len(app), "cruzados": cruzados,
+                       "sin_fila": len(sobrantes)}
 
 
 def enviados_a_cortar(hoy):

@@ -5,7 +5,7 @@ acero, fecha de entrega (fabricación) y matricero se leen del consolidado al mo
 Cuántas se registran cada día es la línea "Piezas retenidas" de la gráfica de producción de aceros."""
 import datetime as dt
 
-from . import db
+from . import calculo_aceros, db
 
 ESTATUS = ["Retenida", "Refundida", "En reproceso", "Liberada"]
 
@@ -13,13 +13,17 @@ ESTATUS = ["Retenida", "Refundida", "En reproceso", "Liberada"]
 def _detalle(ordenes):
     """orden → datos del consolidado (una orden puede tener varios aceros)."""
     ordenes = sorted({o for o in ordenes if o})
-    salida = {}
+    salida, todas = {}, []
     for i in range(0, len(ordenes), 500):
         lote = ordenes[i:i + 500]
-        filas = db.consultar(f"""SELECT orden, zhal, acero, vehiculo, entrega_produccion, fecha_fabricacion, operario, puesto_trabajo
-                                 FROM cesar.aceros_consolidado WHERE orden IN ({', '.join('?' * len(lote))})""", *lote)
-        for r in filas:
-            salida.setdefault(r["orden"], []).append(r)
+        todas += db.consultar(f"""SELECT fila, orden, zhal, acero, vehiculo, entrega_produccion, fecha_fabricacion, operario,
+                                         puesto_trabajo
+                                  FROM cesar.aceros_consolidado WHERE orden IN ({', '.join('?' * len(lote))})
+                                  ORDER BY fila""", *lote)
+    # fecha de fabricación y matricero reales de la app de Fabricación (desde el Día D el consolidado ya no los trae)
+    calculo_aceros._unir_fabricacion(todas, dt.date.today())
+    for r in todas:
+        salida.setdefault(r["orden"], []).append(r)
     unir = lambda xs: ", ".join(dict.fromkeys(str(x).strip() for x in xs if x not in (None, "")))
     datos = {}
     for o, rs in salida.items():
