@@ -1,4 +1,5 @@
 import datetime as dt
+import gzip
 import hashlib
 import json
 import re
@@ -18,8 +19,13 @@ def crear_app(ingestor):
     actualizando = threading.Lock()
 
     def _json(datos):
-        cuerpo = json.dumps(datos, ensure_ascii=False, default=str)
-        return Response(cuerpo, mimetype="application/json", headers={"Cache-Control": "no-store"})
+        cuerpo = json.dumps(datos, ensure_ascii=False, default=str).encode("utf-8")
+        cabeceras = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
+        # el tablero completo pesa ~1 MB: comprimido baja a ~1/10 y carga mucho más rápido desde otros PC
+        if len(cuerpo) > 2048 and "gzip" in request.headers.get("Accept-Encoding", ""):
+            cuerpo = gzip.compress(cuerpo, compresslevel=5)
+            cabeceras["Content-Encoding"] = "gzip"
+        return Response(cuerpo, mimetype="application/json", headers=cabeceras)
 
     @app.get("/")
     def inicio():
@@ -184,7 +190,7 @@ def crear_app(ingestor):
             return jsonify(ok=True, mensaje="Ya hay una actualización en curso"), 202
         try:
             cargadas = ingestor.revisar()
-            tablero.invalidar()
+            tablero.obtener(ingestor.version, forzar=True)   # quien oprime "Actualizar" espera ver lo último
             return jsonify(ok=True, cargadas=cargadas, fuentes=estado_fuentes())
         finally:
             actualizando.release()

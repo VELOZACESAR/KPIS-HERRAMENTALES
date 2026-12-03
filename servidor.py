@@ -33,7 +33,7 @@ def configurar_logs():
 
 
 def despues_de_cargar(_fuentes):
-    tablero.invalidar()
+    # no se invalida: la versión del ingestor cambió y el tablero se recalcula por detrás (nadie espera el cálculo)
     tablero.guardar_foto()
 
 
@@ -78,6 +78,7 @@ def main():
     threading.Thread(target=alertas_periodicas, name="alertas", daemon=True).start()
     calculo_plan_hornos.iniciar()
     threading.Thread(target=lambda: tablero.obtener(ingestor.version), name="precalentar", daemon=True).start()
+    threading.Thread(target=tablero.mantener_fresco, args=(ingestor,), name="fresco", daemon=True).start()
     nombre = socket.gethostname()
     log.info("Tablero en http://%s:%s (y http://localhost:%s)", nombre, config.PUERTO, config.PUERTO)
     try:

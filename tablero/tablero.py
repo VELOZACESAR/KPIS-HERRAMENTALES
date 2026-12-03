@@ -101,18 +101,75 @@ def obtener(version, forzar=False, fecha=None):
         _cache_fecha[clave] = (time.time(), datos)
         return datos
     clave = (version, dt.date.today())
+    _actividad[0] = time.time()
     with _lock:
-        if not forzar and _cache["datos"] and _cache["clave"] == clave and time.time() - _cache["t"] < SEGUNDOS_CACHE:
-            return _cache["datos"]
-    datos = construir()
-    with _lock:
-        _cache.update(clave=clave, t=time.time(), datos=datos)
-    return datos
+        datos, edad, mismo_dia = _cache["datos"], time.time() - _cache["t"], _cache["clave"] and _cache["clave"][1] == clave[1]
+        if not forzar and datos and _cache["clave"] == clave and edad < SEGUNDOS_CACHE:
+            return datos
+    # Calcular todo tarda 20-30 s (Mantenimiento, Serigrafía y Aceros van contra la base): si hay un cálculo del mismo día
+    # y no está muy viejo, se entrega ya y se recalcula por detrás; así nadie se queda esperando con el tablero abierto.
+    if not forzar and datos and mismo_dia and edad < SEGUNDOS_VIEJO:
+        _refrescar_fondo(clave)
+        return datos
+    return _recalcular(clave, forzar)
+
+
+SEGUNDOS_VIEJO = 600
+_actividad = [0.0]
+_calculando = threading.Lock()
+
+
+def _recalcular(clave, forzar=False):
+    pedido = time.time()
+    with _calculando:   # un solo cálculo a la vez: si ya va uno, se espera y se usa ese
+        with _lock:
+            listo = _cache["clave"] == clave and _cache["datos"] and (
+                _cache["t"] >= pedido if forzar else time.time() - _cache["t"] < SEGUNDOS_CACHE)
+            if listo:   # (forzado: sirve si lo terminó otro cálculo que empezó después de este pedido)
+                return _cache["datos"]
+        datos = construir()
+        with _lock:
+            _cache.update(clave=clave, t=time.time(), datos=datos)
+        return datos
+
+
+def _refrescar_fondo(clave):
+    if _calculando.locked():
+        return
+
+    def correr():
+        try:
+            _recalcular(clave)
+        except Exception:
+            log.exception("Recalculando el tablero por detrás")
+    threading.Thread(target=correr, name="recalcular", daemon=True).start()
+
+
+def mantener_fresco(ingestor, intervalo=SEGUNDOS_CACHE):
+    """Mientras alguien use el tablero (últimos 10 min), lo recalcula antes de que venza: la página nunca espera."""
+    while True:
+        try:
+            if time.time() - _actividad[0] < SEGUNDOS_VIEJO:
+                with _lock:
+                    vencido = time.time() - _cache["t"] >= intervalo - 15 or _cache["clave"] != (ingestor.version, dt.date.today())
+                if vencido:
+                    _recalcular((ingestor.version, dt.date.today()), forzar=True)
+        except Exception:
+            log.exception("Manteniendo fresco el tablero")
+        time.sleep(10)
 
 
 def invalidar():
     with _lock:
         _cache["t"] = 0
+
+
+def refrescar_manuales():
+    """Igual que refrescar_retenidas: un valor escrito a mano se ve al instante sin recalcular todo el tablero."""
+    valores = manuales()
+    with _lock:
+        if _cache["datos"]:
+            _cache["datos"]["manuales"] = valores
 
 
 def refrescar_retenidas():
@@ -184,7 +241,7 @@ def guardar_manual(clave, valor, usuario, ip):
                         clave, valor, ahora, usuario)
         cur.execute("INSERT INTO cesar.valor_manual_hist (clave, valor_antes, valor, actualizado, usuario, ip) "
                     "VALUES (?, ?, ?, ?, ?, ?)", clave, antes, valor, ahora, usuario, ip)
-    invalidar()
+    refrescar_manuales()
     return True
 
 
