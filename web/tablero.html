@@ -1207,7 +1207,7 @@ function dibujarResumen(){
         return `<span class="${propia?'propia':''}" title="${fLarga(d.fecha)}: vacía = ${resp}">${inputManual(claveCapDia(d.fecha), null, resp)}</span>`; }).join('')}</div>`;
     const filas = dias.map(d => {
       const c = capDeDia(s, d.info), cap = c ? c : null, ret = retPisoDia(d.fecha), e = estadoAceros(cmpDe(d), cap || 0);
-      return {cap, ret, item:{etiqueta: d.hoy ? 'Hoy' : fCorta(d.fecha), segs: d.total ? {'Aceros producidos': d.total} : {}, total:d.total, etiquetaValor: d.futuro ? '' : undefined,
+      return {cap, ret, item:{etiqueta: d.hoy ? 'Hoy' : fCorta(d.fecha), segs: d.total ? {'Aceros producidos': cmpDe(d)} : {}, total:cmpDe(d), etiquetaValor: d.futuro ? '' : undefined,
         sub: d.hoy ? 'en curso' : cap && !d.futuro ? `${fmt(e.pct*100)} %` : (d.nota || ''), subColor: cap && !d.futuro && !d.hoy ? COLOR_EST[e.cls] : 'var(--muted)',
         tip: tipSegs(fLarga(d.fecha), d.segs,
           `<div class="r" style="margin-top:6px;border-top:1px solid #ffffff33;padding-top:4px"><span>Fabricados</span><span>${fmt(d.total)}</span></div>` +
@@ -1223,7 +1223,7 @@ function dibujarResumen(){
     return;
   }
   $('#res-titulo').textContent = 'Producción semanal de aceros vs. capacidad';
-  $('#res-sub').textContent = '';
+  $('#res-sub').textContent = A.capacidad_desde ? `En puntos desde el ${fCorta(A.capacidad_desde)} (Planificador); antes, en aceros` : '';
   $('#res-cap').innerHTML = '';
   const sem = A.semanal.map(s => {
     const cap = capSemana(s);
@@ -1231,7 +1231,7 @@ function dibujarResumen(){
     const capHastaAyer = diasDeSemana(s).filter(d => d.iso < D.hoy).reduce((t, d) => t + capDeDia(s, d), 0);
     const e = estadoAceros(cmpCompleto(s), s.en_curso ? capHastaAyer : cap);   // % con días completos
     const ajustados = diasDeSemana(s).filter(d => valorManual(claveCapDia(d.iso), null) != null).length;
-    return {s, cap, ret, item:{etiqueta:s.etiqueta.replace('Sem ','S'), segs: s.total ? {'Aceros producidos': s.total} : {}, total:s.total,
+    return {s, cap, ret, item:{etiqueta:s.etiqueta.replace('Sem ','S'), segs: s.total ? {'Aceros producidos': cmpDe(s)} : {}, total:cmpDe(s),
       sub: s.en_curso ? 'en curso' : `${fmt(e.pct*100)} %`, subColor: s.en_curso ? 'var(--muted)' : COLOR_EST[e.cls],
       tip: tipSegs(`${s.etiqueta} (${fCorta(s.desde)} – ${fCorta(s.hasta)})${s.en_curso?' · en curso':''}`, s.segs,
         `<div class="r" style="margin-top:6px;border-top:1px solid #ffffff33;padding-top:4px"><span>Fabricados</span><span>${fmt(s.total)}</span></div>` +
@@ -1325,7 +1325,7 @@ function render(){
 
   $('#tabs').innerHTML = SERVICIOS.map(s => {
     let color = 'var(--muted)';
-    if(s.id==='aceros' && A) color = COLOR_EST[estadoAceros(A.ayer.comprometidos_hechos, A.ayer.comprometidos - (A.ayer.comprometidos_cancelados || 0)).cls];
+    if(s.id==='aceros' && A) color = COLOR_EST[estadoAceros(A.ayer.comprometidos_hechos + (A.ayer.comprometidos_tarde || 0) + (A.ayer.comprometidos_cancelados || 0), A.ayer.comprometidos).cls];
     if(s.id==='mantenimiento' && D.mantenimiento) color = 'var(--teal)';
     if(s.id==='moldes' && D.moldes) color = D.moldes.kpis.vencidos ? 'var(--bad)' : 'var(--ok)';
     if(s.id==='hornos' && D.plan_hornos && D.plan_hornos.hoy) color = D.plan_hornos.salud.estado === 'caido' ? 'var(--bad)'
@@ -1711,7 +1711,9 @@ function tarjetaMatriceros(lista, meta){
 function vistaAceros(A){
   if(!A) return `<section class="vista" id="v-aceros" hidden><div class="aviso err">No se pudo leer el consolidado de aceros.</div></section>`;
   const a = A.ayer, k = A.kpis;
-  const canc = a.comprometidos_cancelados || 0, eProd = estadoAceros(a.comprometidos_hechos, a.comprometidos - canc);
+  // reglas del Planificador: cumplido = a tiempo, adelantado o tarde (con rastro en cualquier parte); cancelado cierra
+  const canc = a.comprometidos_cancelados || 0, cumplidos = a.comprometidos_hechos + (a.comprometidos_tarde || 0) + canc;
+  const repro = a.comprometidos_reprogramados || 0, eProd = estadoAceros(cumplidos, a.comprometidos);
   const eRech = estado(a.rechazos, a.rechazos_prom, true);
   const noCump = a.no_cumplidos || [];
   const pendientes = noCump.filter(x => !x.fab), porPuesto = {};
@@ -1723,11 +1725,11 @@ function vistaAceros(A){
   const resumenPuestos = puestos.length ? `<div class="puestos">${puestos.map(([k, n]) => {
       const c = codPuesto(k), color = c > 0 ? CALOR[Math.min(CALOR.length - 1, c - 1)] : 'var(--muted)';
       return `<div class="pu-fila"><span class="pu-nom">${esc(nomPuesto(k))}</span><span class="pu-bar"><i style="width:${n / maxPu * 100}%;background:${color}"></i></span><span class="pu-n">${fmt(n)}</span></div>`; }).join('')}</div>` : '';
-  const tablaNoCump = noCump.length ? `<details class="no-cump"><summary>Ver los ${fmt(pendientes.length)} sin fabricar por puesto${noCump.length > pendientes.length ? ` · ${fmt(noCump.length - pendientes.length)} entregados tarde` : ''}</summary>
+  const tablaNoCump = noCump.length ? `<details class="no-cump"><summary>Ver los ${fmt(pendientes.length)} no cumplidos por puesto${repro ? ` · ${fmt(repro)} reprogramados por César` : ''}</summary>
     ${resumenPuestos}
     <div class="tabla"><table><thead><tr><th>Orden</th><th>Acero</th><th>Puesto</th><th>Estado</th></tr></thead><tbody>${
       noCump.map(x => `<tr title="${esc(x.vehiculo)} · ${esc(x.mat)}"><td class="num">${esc(x.orden)}</td><td class="num">${esc(x.acero)}</td><td>${esc(x.puesto)}</td><td style="white-space:nowrap">${
-        x.fab ? `Tarde (${fCorta(x.fab)})` : '<b style="color:var(--bad)">Sin fabricar</b>'}</td></tr>`).join('')}</tbody></table></div></details>` : '';
+        x.fab ? `Tarde (${fCorta(x.fab)})` : x.estado === 'Reprogramado' ? '<b style="color:var(--near)">Reprogramado</b>' : '<b style="color:var(--bad)">Sin rastro</b>'}</td></tr>`).join('')}</tbody></table></div></details>` : '';
 
   return `<section class="vista" id="v-aceros" hidden>
   <div class="seg sub-aceros" id="aceros-sub" role="tablist">
@@ -1739,8 +1741,9 @@ function vistaAceros(A){
   <div class="grid-ayer">
     <div class="kpi hero span2">
       <div class="lbl"><span>Cumplimiento de compromisos · ${fCorta(a.fecha)}</span>${chip(eProd)}</div>
-      <div class="val">${fmt(a.comprometidos_hechos)} <small>cumplidos de</small> ${fmt(a.comprometidos - canc)} <small>comprometidos${a.comprometidos_tarde ? ` · ${fmt(a.comprometidos_tarde)} entregados tarde` : ''}${canc ? ` · <b style="color:${COLOR_CANCELADO}">${fmt(canc)} pedidos cancelados</b>` : ''}</small></div>
-      ${barraProyeccion(conTarde({segs: a.comprometidos_segs, segs_tarde: a.comprometidos_segs_tarde, cancelados: canc}), a.comprometidos_hechos + (a.comprometidos_tarde || 0) + canc, a.comprometidos, {marca:'Comprometidos', falta:'Sin fabricar', faltaCorto:'faltan'})}
+      <div class="val">${fmt(cumplidos)} <small>cumplidos de</small> ${fmt(a.comprometidos)} <small>comprometidos${a.comprometidos_tarde ? ` · ${fmt(a.comprometidos_tarde)} de ellos tarde` : ''}${canc ? ` · <b style="color:${COLOR_CANCELADO}">${fmt(canc)} pedidos cancelados</b>` : ''}${repro ? ` · ${fmt(repro)} reprogramados` : ''}</small></div>
+      ${barraProyeccion(conTarde({segs: a.comprometidos_segs, segs_tarde: a.comprometidos_segs_tarde, cancelados: canc}), cumplidos, a.comprometidos, {marca:'Comprometidos', falta:'No cumplidos', faltaCorto:'faltan'})}
+      <div class="desc" style="margin-top:6px">Mismas reglas del Planificador (pestaña Cumplimiento): cuenta lo hecho antes, el día o tarde, con rastro en Fabricación, el consolidado o el inventario.</div>
       ${tablaNoCump}
     </div>
     ${kpi(`Rechazos · ${fCorta(a.fecha)}`, fmt(a.rechazos), 'órdenes', `Promedio diario últimos 30 días: <b>${fmt(a.rechazos_prom,1)}</b>`, chip(eRech), 'hero')}
@@ -2009,7 +2012,7 @@ function dibujarProduccion(){
   $('#prod-volver').hidden = !enZoom;
   const barraDia = d => {
     const cap = capDeDiaIso(d.fecha) || null, ret = retDia(d.fecha), e = estadoAceros(cmpDe(d), cap || 0);
-    return {cap, ret, item:{etiqueta: d.hoy ? 'Hoy' : fCorta(d.fecha), segs:d.segs, total:d.total, etiquetaValor: d.futuro ? '' : undefined,
+    return {cap, ret, item:{etiqueta: d.hoy ? 'Hoy' : fCorta(d.fecha), segs:d.segs_cmp || d.segs, total:cmpDe(d), etiquetaValor: d.futuro ? '' : undefined,
       sub: d.hoy ? 'en curso' : cap && !d.futuro ? `${fmt(e.pct*100)} %` : (d.nota || ''), subColor: cap && !d.futuro && !d.hoy ? COLOR_EST[e.cls] : 'var(--muted)',
       tip: tipSegs(fLarga(d.fecha), d.segs, filasTip(d.total, cap, d.eq, ret, '', d))}};
   };
@@ -2034,7 +2037,7 @@ function dibujarProduccion(){
       const e = estadoAceros(cmpCompleto(s), s.en_curso ? capHastaAyer : cap);   // % con días completos
       const mensual = vistaProd === 'mensual';
       const nombre = mensual ? MESES[+s.etiqueta-1] : `${s.etiqueta} (${fCorta(s.desde)} – ${fCorta(s.hasta)})`;
-      return {cap, ret, item:{etiqueta: mensual ? MESES[+s.etiqueta-1].slice(0,3) : s.etiqueta.replace('Sem ','S'), segs:s.segs, total:s.total,
+      return {cap, ret, item:{etiqueta: mensual ? MESES[+s.etiqueta-1].slice(0,3) : s.etiqueta.replace('Sem ','S'), segs:s.segs_cmp || s.segs, total:cmpDe(s),
         sub: s.en_curso ? 'en curso' : `${fmt(e.pct*100)} %`, subColor: s.en_curso ? 'var(--muted)' : COLOR_EST[e.cls],
         tip: tipSegs(nombre + (s.en_curso?' · en curso':''), s.segs, filasTip(s.total, cap, s.eq, ret, 'suma de la capacidad de cada día', s) +
           '<div style="margin-top:4px;opacity:.75">Clic para ver los días</div>')}};
@@ -2046,9 +2049,9 @@ function dibujarProduccion(){
     onClick = (it, i) => { zoomProd = i; dibujarProduccion(); };
   }
   $('#prod-titulo').textContent = titulo;
-  $('#prod-sub').textContent = sub;
+  $('#prod-sub').textContent = sub || (A.capacidad_desde ? `Barras y capacidad en PUNTOS desde el ${fCorta(A.capacidad_desde)} (Planificador: lateral 1, parabrisas/posterior 3, GURKHA 5…); antes, en aceros. El detalle de cada barra dice cuántos aceros fueron.` : '');
   $('#prod-leyenda').innerHTML = leyendaMat(matsPresentes(filas.map(x => x.item)),
-    `<span><i class="linea punteada" style="color:${COLOR_META}"></i>${porDia ? 'Capacidad del día' : 'Capacidad (suma de la capacidad de cada día)'}${A.capacidad_desde ? ` · desde el ${fCorta(A.capacidad_desde)} sale del Planificador, en puntos` : ''}</span>` +
+    `<span><i class="linea punteada" style="color:${COLOR_META}"></i>${porDia ? 'Capacidad del día' : 'Capacidad (suma de la capacidad de cada día)'}</span>` +
     `<span><i class="linea" style="background:${COLOR_RETENIDAS}"></i>${retPisoPorDia() ? 'Piezas retenidas/refundidas en piso' : 'Piezas retenidas'}</span>`);
   barrasApiladas($('#ch-prod'), filas.map(x => x.item), {sub:true, alto:300, aria:'Producción de aceros vs. capacidad', onClick,
     lineas:[{vals:filas.map(x=>x.cap), color:COLOR_META, etiquetas:'ultima', punteada:true},
@@ -2181,7 +2184,7 @@ const conTarde = c => { const s = {...c.segs}; for(const m in (c.segs_tarde || {
   if(c.cancelados) s[PEDIDO_CANCELADO] = c.cancelados; return s; };
 // cerrados = a tiempo + tarde + cancelados; el % es lo cumplido a tiempo sobre lo comprometido SIN los cancelados
 const cerradosComp = c => c.hechos + (c.tarde || 0) + (c.cancelados || 0);
-const estadoComp = c => estadoAceros(c.hechos, c.comprometidos - (c.cancelados || 0));
+const estadoComp = c => estadoAceros(cerradosComp(c), c.comprometidos);   // como el Planificador: tarde y cancelado también cierran
 const sumarObj = (dias, campo) => { const o = {}; dias.forEach(d => Object.entries(d[campo] || {}).forEach(([k, v]) => o[k] = (o[k] || 0) + v)); return o; };
 // Detalle del zoom: por cada fecha comprometida, cuántos se entregaron a tiempo, tarde y pendientes, y en qué fechas
 // se entregaron (las fechas posteriores al compromiso van marcadas como tarde).

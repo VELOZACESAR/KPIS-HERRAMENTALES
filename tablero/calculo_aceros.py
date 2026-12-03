@@ -7,6 +7,7 @@ import re
 from collections import defaultdict
 
 from . import db
+from . import cumplimiento_plan
 from . import fuentes_planificador as planificador
 from .excel import norm
 
@@ -108,6 +109,13 @@ def calcular(hoy, R):
             s[e["mat"]] += 1
         return dict(s)
 
+    def segs_cmp(eventos):
+        """Por material, en la unidad de la capacidad: puntos los días del Planificador, aceros antes (lo de las barras)."""
+        s = defaultdict(float)
+        for e in eventos:
+            s[e["mat"]] += e["pts"] if cap_desde and e["fecha"] >= cap_desde else 1
+        return {k: round(v, 1) for k, v in s.items()}
+
     lunes_ayer = ayer - dt.timedelta(days=ayer.weekday())
     # Las series llegan hasta HOY (día en curso, "hoy": True) para ver lo que se lleva fabricado; los % y el promedio
     # de productividad se siguen calculando con días completos (hasta el día de referencia).
@@ -118,7 +126,7 @@ def calcular(hoy, R):
         ev = prod_por_dia.get(d, [])
         diaria.append({"fecha": d.isoformat(), "segs": segs(ev), "total": len(ev), "hoy": d == hoy,
                        "eq": round(sum(e["eq"] for e in ev), 1), "lab": es_laboral(d),
-                       "pts": round(sum(e["pts"] for e in ev), 1), "cmp": cmp_de(ev, d),
+                       "pts": round(sum(e["pts"] for e in ev), 1), "cmp": cmp_de(ev, d), "segs_cmp": segs_cmp(ev),
                        "nota": "Festivo" if d in R.festivos else ("Domingo" if d.weekday() == 6 else "")})
         d += dt.timedelta(days=1)
 
@@ -139,7 +147,7 @@ def calcular(hoy, R):
     def periodo(ev, ini, fin):
         de_hoy = [e for e in ev if e["fecha"] == hoy]
         return {"segs": segs(ev), "total": len(ev), "eq": round(sum(e["eq"] for e in ev), 1),
-                "pts": round(sum(e["pts"] for e in ev), 1), "cmp": comparable(ev),
+                "pts": round(sum(e["pts"] for e in ev), 1), "cmp": comparable(ev), "segs_cmp": segs_cmp(ev),
                 "meta": dias_lab(ini, fin) * meta_dia, "dias_lab": dias_lab(ini, fin),
                 "hoy_total": len(de_hoy), "hoy_cmp": comparable(de_hoy), "en_curso": fin >= hoy or fin > ayer}
 
@@ -159,9 +167,36 @@ def calcular(hoy, R):
         mensual.append({"etiqueta": ini.strftime("%m"), "desde": ini.isoformat(), "hasta": fin.isoformat(),
                         **periodo(ev, ini, fin)})
 
-    comp_dia = defaultdict(lambda: {"total": 0, "hechos": 0, "tarde": 0, "cancelados": 0, "segs": defaultdict(int),
-                                    "segs_tarde": defaultdict(int), "entregas": defaultdict(int)})
-    for d, mat, hecho, tarde, fab, cancel in compromisos:
+    comp_dia = defaultdict(lambda: {"total": 0, "hechos": 0, "tarde": 0, "cancelados": 0, "reprogramados": 0,
+                                    "segs": defaultdict(int), "segs_tarde": defaultdict(int), "entregas": defaultdict(int)})
+    # Cumplimiento con LAS MISMAS reglas del Planificador (pestaña Cumplimiento): cumplido = con rastro en cualquier parte,
+    # antes, el día o tarde; cada lote cubre la fila de fecha más cercana; César confirma o reprograma. Así cuadran.
+    try:
+        plan = cumplimiento_plan.calcular(hoy - dt.timedelta(days=335), hoy + dt.timedelta(days=30), hoy)
+        comp_detalle = []
+    except Exception:
+        log.exception("Cumplimiento con las reglas del Planificador: se usa el cálculo anterior")
+        plan = None
+    for x in plan or []:
+        c, mat = comp_dia[x["fecha_plan"]], R.material(x["material"])
+        c["total"] += 1
+        if x["cumplido"] and x["fuente"] == "EXCEL" and _cancelado(x["operario"]):
+            c["cancelados"] += 1   # "Pedido Cancelado": cierra la fecha con su propio color (cuenta como cerrado)
+        elif x["estado"] == "TARDE":
+            c["tarde"] += 1
+            c["segs_tarde"][mat] += 1
+        elif x["cumplido"]:
+            c["hechos"] += 1
+            c["segs"][mat] += 1
+        elif x["estado"] == "REPROGRAMADO":
+            c["reprogramados"] += 1
+        if x["fecha_hecho"]:
+            c["entregas"][x["fecha_hecho"].isoformat()] += 1
+        if not x["cumplido"] and hoy - dt.timedelta(days=10) <= x["fecha_plan"] < hoy:
+            comp_detalle.append({"entrega": x["fecha_plan"], "hecho": False, "mat": mat, "orden": x["orden"],
+                                 "acero": x["acero"], "vehiculo": x["vehiculo"], "fab": None, "puesto": x["puesto"] or "",
+                                 "estado": "Reprogramado" if x["estado"] == "REPROGRAMADO" else "Sin rastro"})
+    for d, mat, hecho, tarde, fab, cancel in ([] if plan is not None else compromisos):
         c = comp_dia[d]
         c["total"] += 1
         if cancel:           # pedido cancelado: cierra la barra con su propio color, no es cumplido ni incumplido
@@ -181,7 +216,7 @@ def calcular(hoy, R):
         if (c and c["total"]) or (d <= ayer and es_laboral(d)):
             cumplimiento.append({"fecha": d.isoformat(), "comprometidos": c["total"] if c else 0,
                                  "hechos": c["hechos"] if c else 0, "tarde": c["tarde"] if c else 0,
-                                 "cancelados": c["cancelados"] if c else 0,
+                                 "cancelados": c["cancelados"] if c else 0, "reprogramados": c["reprogramados"] if c else 0,
                                  "segs": dict(c["segs"]) if c else {}, "segs_tarde": dict(c["segs_tarde"]) if c else {},
                                  "entregas": dict(c["entregas"]) if c else {},
                                  "futuro": d > ayer})
@@ -278,6 +313,8 @@ def calcular(hoy, R):
             "comprometidos_segs": dict(comp_dia[ayer]["segs"]), "comprometidos_tarde": comp_dia[ayer]["tarde"],
             "comprometidos_segs_tarde": dict(comp_dia[ayer]["segs_tarde"]),
             "comprometidos_cancelados": comp_dia[ayer]["cancelados"],
+            "comprometidos_reprogramados": comp_dia[ayer]["reprogramados"],
+            "reglas_cumplimiento": "planificador",
             "no_cumplidos": sorted(({k: v for k, v in c.items() if k not in ("entrega", "hecho")}
                                     for c in comp_detalle if c["entrega"] == ayer and not c["hecho"]),
                                    key=lambda x: (x["fab"] is None, x["fab"] or "", str(x["orden"]))),
