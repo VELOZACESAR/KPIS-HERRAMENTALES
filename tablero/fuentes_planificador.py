@@ -116,6 +116,19 @@ def capacidad():
     return dict(salida)
 
 
+def plan_asignado():
+    """Lo que el Planificador tiene por fabricar con su fecha (lo que César ve en "Asignar fechas"): ITEM ASIGNADO con su
+    FechaAsignada y SIN_CUPO (todavía sin fecha). Desde el Día D esta es la fila real de aceros."""
+    # material: el del ítem o, si viene vacío, el vigente del ZHAL (como lo resuelve el Planificador); puntos: los que el
+    # Planificador publica para "Mi lista" (PLAN_PUBLICADO), si el ítem no está publicado se calculan con su regla
+    return db.consultar("""SELECT i.Orden, i.Zhal, i.Acero, COALESCE(NULLIF(LTRIM(i.Material), ''), zm.Material) AS Material,
+                                  i.CodTipoPieza, i.Estado, i.FechaAsignada, p.Puntos
+                           FROM ASIGFEC.ITEM i
+                           LEFT JOIN ASIGFEC.ZHAL_MATERIAL zm ON zm.Zhal = i.Zhal
+                           LEFT JOIN ASIGFEC.PLAN_PUBLICADO p ON p.ItemId = i.Id
+                           WHERE i.Estado IN ('ASIGNADO', 'SIN_CUPO')""")
+
+
 def en_fabricacion():
     """Aceros con sticker en Matricería y sin registrar como fabricados (INV_FABPRO.ACERO, estado POR_FABRICAR)."""
     return db.consultar("SELECT Material, CreadoEn FROM INV_FABPRO.ACERO WHERE Estado = 'POR_FABRICAR'")

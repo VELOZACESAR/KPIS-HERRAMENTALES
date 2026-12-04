@@ -222,6 +222,26 @@ def calcular(hoy, R):
                                  "futuro": d > ayer})
         d += dt.timedelta(days=1)
 
+    # Fila en fabricación = lo que el Planificador tiene asignado con fecha (ITEM ASIGNADO; SIN_CUPO = sin fecha), lo mismo
+    # que César ve en "Asignar fechas". Desde el Día D el consolidado ya no marca lo hecho y la fila salía inflada (vencidos
+    # que ya tenían rastro en Fabricación, y el 31-dic-2028 de relleno). Si no se puede leer, queda la del consolidado.
+    fila_pts, fila_origen = defaultdict(float), "consolidado"
+    try:
+        items = planificador.plan_asignado()
+    except Exception:
+        log.exception("No se pudo leer el plan del Planificador: la fila sale del consolidado")
+        items = None
+    if items is not None:
+        fila_origen = "planificador"
+        fila_pend, fila_tabla = [], defaultdict(lambda: defaultdict(int))
+        for it in items:
+            d = it["FechaAsignada"] if it["Estado"] == "ASIGNADO" else None
+            mat = R.material(it["Material"])
+            fila_pend.append((d, mat))
+            fila_tabla[d][mat if (it["Material"] or "").strip() else "(en blanco)"] += 1
+            fila_pts[d] += float(it["Puntos"]) if it["Puntos"] is not None else \
+                planificador.puntos(it["Acero"], it["Material"], it["CodTipoPieza"], reglas_pts)
+
     fila_buckets = [{"etiqueta": "Vencidos", "clave": "vencidos", "segs": defaultdict(int), "total": 0}]
     for k in range(7):
         d = hoy + dt.timedelta(days=k)
@@ -237,7 +257,9 @@ def calcular(hoy, R):
     for b in fila_buckets:
         b["segs"] = dict(b["segs"])
     dias_fila = len({d for d, _ in fila_pend if d and d >= hoy})
-    fila_por_fecha = [{"fecha": d.isoformat() if d else None, "segs": dict(s), "total": sum(s.values())}
+    fila_por_fecha = [{"fecha": d.isoformat() if d else None, "segs": dict(s), "total": sum(s.values()),
+                       "pts": round(fila_pts[d], 1) if fila_origen == "planificador" else None,
+                       "cap": (cap_plan.get(d) or {}).get("puntos") if d else None}
                       for d, s in sorted(fila_tabla.items(), key=lambda x: (x[0] is None, x[0] or dt.date.max))]
 
     dias_con_prod = sorted((d for d in prod_por_dia if d <= ayer), reverse=True)[:dias_prom]
@@ -325,7 +347,7 @@ def calcular(hoy, R):
             "personas": sum(1 for p in personas_out if p["ayer"]),
         },
         "kpis": {
-            "fila": len(fila_pend), "dias_fila": dias_fila, "fila_nmi": fila_nmi,
+            "fila": len(fila_pend), "dias_fila": dias_fila, "fila_nmi": fila_nmi, "fila_origen": fila_origen,
             "vencidos": fila_buckets[0]["total"],
             "productividad": round(prom, 1), "productividad_cmp": round(prom_cmp, 1), "dias_prom": dias_prom,
             "retenidas": sum(c["n"] for c in cuellos_out),
