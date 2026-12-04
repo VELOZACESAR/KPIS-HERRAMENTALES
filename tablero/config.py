@@ -69,6 +69,8 @@ FUENTES = {
         "variable": "RUTA_FILA_MOLDES",
         "archivo": "Fila de moldes.xlsx",
         "pistas": ["Full kit", "Herramentales"],
+        # desde el 2026-12-03 se edita en el sitio "Colaboración Ingeniería Perú-Colombia": esa copia gana a la vieja
+        "prefiere": ["Colaboraci", "Per-Colombia", "Perú-Colombia", "Peru-Colombia"],
     },
     "vitrojet": {
         "variable": "RUTA_VITROJET",
@@ -114,7 +116,8 @@ def ruta_fuente(clave):
         for raiz in raices:
             for ruta in _buscar(raiz, f["archivo"], profundidad=5):
                 texto = str(ruta).lower()
-                puntaje = sum(1 for p in f["pistas"] if p.lower() in texto)
+                puntaje = sum(1 for p in f["pistas"] if p.lower() in texto) + \
+                    10 * any(p.lower() in texto for p in f.get("prefiere", []))
                 candidatos.append((puntaje, ruta.stat().st_mtime, ruta))
         if candidatos:
             candidatos.sort(key=lambda c: (c[0], c[1]), reverse=True)
