@@ -1492,13 +1492,12 @@ function tablaFilaPorFecha(A){
     return `${['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'][f.getDay()]}, ${f.getDate()} de ${MESES[f.getMonth()].toLowerCase()} de ${f.getFullYear()}`; };
   // del Planificador: puntos asignados cada día contra su capacidad (lo mismo que se ve en "Asignar fechas")
   const plan = A.kpis.fila_origen === 'planificador', totPts = filas.reduce((a, f) => a + (f.pts || 0), 0);
-  const celdaPts = f => { const sobre = f.cap != null && f.pts > f.cap;
-    return `<td class="n">${f.pts != null ? fmt(f.pts, 1) : ''}</td><td class="n" style="${sobre ? 'color:var(--bad);font-weight:700' : ''}">${f.cap != null ? fmt(f.cap) : ''}</td>`; };
-  return `<div class="tabla"><table class="rp-tabla"><thead><tr><th>Fecha de compromiso</th>${mats.map(m => `<th class="n">${esc(m === '(en blanco)' ? m : m.toUpperCase())}</th>`).join('')}<th class="n">Total</th>${plan ? '<th class="n">Puntos</th><th class="n">Capacidad</th>' : ''}</tr></thead>
+  const celdaPts = f => `<td class="n">${f.pts != null ? fmt(Math.round(f.pts)) : ''}</td>`;
+  return `<div class="tabla"><table class="rp-tabla"><thead><tr><th>Fecha de compromiso</th>${mats.map(m => `<th class="n">${esc(m === '(en blanco)' ? m : m.toUpperCase())}</th>`).join('')}<th class="n">Cantidad de aceros</th>${plan ? '<th class="n">Equivalencia de acero</th>' : ''}</tr></thead>
     <tbody>${filas.map(f => `<tr class="${f.fecha && f.fecha < D.hoy ? 'venc' : ''}"><td>${nombreFecha(f.fecha)}${f.fecha && f.fecha < D.hoy ? ' <span class="rp-venc">vencido</span>' : ''}</td>${
       mats.map(m => `<td class="n">${f.segs[m] ? fmt(f.segs[m]) : ''}</td>`).join('')}<td class="n"><b>${fmt(f.total)}</b></td>${plan ? celdaPts(f) : ''}</tr>`).join('')}</tbody>
-    <tfoot><tr><td>Total general</td>${mats.map(m => `<td class="n">${fmt(tot(m))}</td>`).join('')}<td class="n">${fmt(total)}</td>${plan ? `<td class="n">${fmt(totPts, 1)}</td><td></td>` : ''}</tr></tfoot></table></div>
-    ${plan ? '<div class="desc" style="margin-top:6px">Fuente: Planificador de Aceros (Asignar fechas). Puntos: lateral 1, parabrisas/posterior 3, GURKHA 5…; capacidad del día en puntos.</div>' : ''}`;
+    <tfoot><tr><td>Total general</td>${mats.map(m => `<td class="n">${fmt(tot(m))}</td>`).join('')}<td class="n">${fmt(total)}</td>${plan ? `<td class="n">${fmt(Math.round(totPts))}</td>` : ''}</tr></tfoot></table></div>
+    ${plan ? '<div class="desc" style="margin-top:6px">Fuente: Planificador de Aceros (Asignar fechas). Equivalencia de acero: lateral 1, parabrisas/posterior 3, GURKHA 5…</div>' : ''}`;
 }
 // Notas del reporte: cada sección tiene sus renglones (guardados en la base, cesar.reporte_nota). Sin nada guardado se usa el
 // texto por defecto. Lo que va {entre llaves} se reemplaza por el dato del momento, así el texto se edita sin congelar números.
