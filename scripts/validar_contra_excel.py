@@ -15,6 +15,9 @@ from tablero.ingesta import LECTORES  # noqa: E402
 
 problemas = 0
 for clave in config.FUENTES:
+    if clave == "consolidado" and config.FUENTE_CONSOLIDADO == "BD":
+        print(f"- {clave:20} se lee de la base ({config.VISTA_CONSOLIDADO}): el Excel ya no es la fuente")
+        continue
     ruta = config.ruta_fuente(clave)
     if ruta is None:
         print(f"✖ {clave:20} no encontrado en OneDrive")
