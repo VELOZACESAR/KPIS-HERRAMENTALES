@@ -1196,7 +1196,7 @@ function dibujarResumen(){
   const A = D && D.aceros, cont = $('#ch-res-prod'); if(!A || !cont || $('#v-resumen').hidden) return;
   const md = metaDiaria(), hist = A.historial || {};
   $('#res-volver').hidden = zoomRes === null;
-  const leyendaLineas = `<span><i class="linea punteada" style="color:${COLOR_RETENIDAS}"></i>${zoomRes===null?'Capacidad semanal (suma de la capacidad de cada día)':'Capacidad del día'}</span>` +
+  const leyendaLineas = (zoomRes === null ? `<span><i class="linea punteada" style="color:${COLOR_RETENIDAS}"></i>Capacidad semanal (suma de la capacidad de cada día)</span>` : '') +
     `<span><i class="linea" style="background:${COLOR_META}"></i>${retPisoPorDia() ? 'Piezas retenidas/refundidas en piso' : 'Piezas retenidas'}</span>`;
 
   if(zoomRes !== null){ // ---- zoom: los 7 días de la semana elegida
@@ -1227,8 +1227,7 @@ function dibujarResumen(){
     $('#res-leyenda').innerHTML = `<div class="legend"><span><i style="background:${PALETA[0]}"></i>${hayPlan ? 'Fabricado (puntos)' : 'Aceros producidos'}</span>` +
       (hayPlan ? `<span><i class="linea" style="background:${COLOR_PLAN}"></i>Asignado en el plan (puntos)</span>` : '') + `${leyendaLineas}</div>`;
     barrasApiladas(cont, filas.map(x => x.item), {sub:true, alto:280, aria:`Producción por día de la ${s.etiqueta}`, orden:['Aceros producidos'], colores:{'Aceros producidos': PALETA[0]},
-      lineas:[{vals:filas.map(x=>x.cap), color:COLOR_RETENIDAS, etiquetas:'ultima', punteada:true},
-              ...(hayPlan ? [{vals:dias.map(d => planPts(d.fecha)), color:COLOR_PLAN, etiquetas:'ultima'}] : []),
+      lineas:[...(hayPlan ? [{vals:dias.map(d => planPts(d.fecha)), color:COLOR_PLAN, etiquetas:'ultima'}] : []),
               {vals:filas.map(x=>x.ret), color:COLOR_META, etiquetas:'todas'}]});
     return;
   }
