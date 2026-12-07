@@ -177,6 +177,11 @@ def calcular(hoy, R):
     except Exception:
         log.exception("Cumplimiento con las reglas del Planificador: se usa el cálculo anterior")
         plan = None
+    # lo que el Planificador tenía asignado cada día (aceros y puntos): para ver asignado vs. capacidad vs. fabricado
+    plan_dia = defaultdict(lambda: {"aceros": 0, "pts": 0.0})
+    for x in plan or []:
+        plan_dia[x["fecha_plan"]]["aceros"] += 1
+        plan_dia[x["fecha_plan"]]["pts"] += planificador.puntos(x["acero"], x["material"], None, reglas_pts)
     for x in plan or []:
         c, mat = comp_dia[x["fecha_plan"]], R.material(x["material"])
         c["total"] += 1
@@ -365,6 +370,8 @@ def calcular(hoy, R):
         "capacidad_plan": {d.isoformat(): v["puntos"] for d, v in sorted(cap_plan.items())},
         "capacidad_personas": {d.isoformat(): v["personas"] for d, v in sorted(cap_plan.items())},
         "capacidad_desde": cap_desde.isoformat() if cap_desde else None,
+        "plan_dia": {d.isoformat(): {"aceros": v["aceros"], "pts": round(v["pts"], 1)} for d, v in sorted(plan_dia.items())
+                     if cap_desde and d >= cap_desde},
         "fabricacion": fab_info,
         "en_fabricacion": _en_fabricacion(hoy, R),
     }
