@@ -5,6 +5,7 @@ de Microsoft Graph con las imágenes adentro y lo manda a un flujo de Power Auto
 El PC envía y no al revés porque la nube de Microsoft no puede entrar a la red interna.
 
 .env:  TEAMS_FLUJO_URL=https://...   (URL del disparador HTTP del flujo; sin ella el botón avisa y no envía)
+       TEAMS_FLUJO_FULLKIT_URL=https://...   (otro flujo, igual al anterior pero con el chat del grupo de Full Kit)
 """
 import base64
 import io
@@ -34,7 +35,9 @@ ESPERAS = (0, 20, 60)
 _enviando = threading.Lock()
 
 
-def url_flujo():
+def url_flujo(vista=None):
+    if vista == "fullkit":   # el Full Kit va a otro grupo: su propio flujo
+        return (os.environ.get("TEAMS_FLUJO_FULLKIT_URL") or "").strip()
     return (os.environ.get("TEAMS_FLUJO_URL") or "").strip()
 
 
@@ -57,7 +60,10 @@ def _recortar(png):
     return salida.getvalue()
 
 
-VISTAS = {"diaria": "diario", "semanal": "semanal", "semana_anterior": "de la semana anterior"}
+VISTAS = {"diaria": "diario", "semanal": "semanal", "semana_anterior": "de la semana anterior", "fullkit": "Full Kit"}
+# el reporte Full Kit es una sola hoja larga (aceros, BMW X5 y moldes): una foto alta
+SECCIONES_FULLKIT = [("fullkit", "Estatus de FULL KIT")]
+ALTO = {"fullkit": 3600}
 
 
 def domingo_anterior(hoy=None):
@@ -120,7 +126,7 @@ def _capturar(seccion, vista):
                       "--disable-extensions", "--disable-component-update", "--disable-background-networking",
                       "--no-default-browser-check", "--disable-sync",
                       f"--user-data-dir={perfil}", "--virtual-time-budget=25000",
-                      f"--window-size=1400,{1500}", "--force-device-scale-factor=1.5",
+                      f"--window-size=1400,{ALTO.get(seccion, 1500)}", "--force-device-scale-factor=1.5",
                       f"--screenshot={destino}", url])
         for _ in range(20):
             if os.path.exists(destino) and os.path.getsize(destino) > 0:
@@ -141,7 +147,8 @@ def _cuerpo_graph(imagenes, generado, vista="semanal"):
         import datetime as dt
         dom = domingo_anterior()
         rango = f" ({(dom - dt.timedelta(days=6)).strftime('%d/%m')} al {dom.strftime('%d/%m/%Y')})"
-    partes = [f"<p><b>Indicadores del área · Herramentales · reporte {VISTAS.get(vista, vista)}{rango}</b><br>Actualizado {escape(generado)}</p>"]
+    titulo = "Estatus de FULL KIT · Herramentales" if vista == "fullkit" else         f"Indicadores del área · Herramentales · reporte {VISTAS.get(vista, vista)}{rango}"
+    partes = [f"<p><b>{titulo}</b><br>Actualizado {escape(generado)}</p>"]
     hosted = []
     for i, (titulo, jpg) in enumerate(imagenes, start=1):
         partes.append(f'<p><b>{escape(titulo)}</b><br><img src="../hostedContents/{i}/$value" style="width:900px"></p>')
@@ -161,16 +168,18 @@ def _registrar(estado, bytes_, detalle, usuario, ip):
 
 def enviar(usuario=None, ip=None, vista="semanal"):
     """Devuelve (ok, mensaje). Nunca lanza excepción."""
-    url = url_flujo()
+    url = url_flujo(vista)
     if not url:
-        return False, "Falta TEAMS_FLUJO_URL en el .env del servidor"
+        return False, ("Falta TEAMS_FLUJO_FULLKIT_URL en el .env del servidor (el flujo del grupo de Full Kit)"
+                       if vista == "fullkit" else "Falta TEAMS_FLUJO_URL en el .env del servidor")
     if not _enviando.acquire(blocking=False):
         return False, "Ya hay un envío en curso"
     try:
         calentar(vista)
         try:
             with ThreadPoolExecutor(max_workers=3) as ex:
-                fotos = list(ex.map(lambda s: (s[1], capturar(s[0], vista)), SECCIONES))
+                fotos = list(ex.map(lambda s: (s[1], capturar(s[0], vista)),
+                                    SECCIONES_FULLKIT if vista == "fullkit" else SECCIONES))
         except Exception as e:
             _registrar("ERROR", None, f"No se pudieron generar las imágenes: {e}", usuario, ip)
             return False, f"No se pudieron generar las imágenes: {e}"

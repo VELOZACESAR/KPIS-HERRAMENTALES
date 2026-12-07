@@ -1434,7 +1434,7 @@ function vistaResumen(A){
   const pend = D.pendientes.map(p => `<article class="serv-largo pend" data-ir="${p.id}" tabindex="0">
       <div class="sl-head"><h3>${esc(p.nombre)}</h3><span class="chip neutral">○ Pendiente de conectar</span></div>
       <div class="desc">Para activarlo se necesita: ${p.necesita.map(esc).join(' · ')}</div></article>`).join('');
-  const modo = REPORTE ? 'indicadores' : modoResumen;
+  const modo = REPORTE === 'fullkit' ? 'fullkit' : REPORTE ? 'indicadores' : modoResumen;
   return `<section class="vista" id="v-resumen" hidden>
     ${REPORTE ? '' : `<div class="seg res-modo" id="res-modo">${REPORTES_RESUMEN.map(r => `<button data-r="${r.id}" aria-pressed="${r.id === modo}">${esc(r.nombre)}</button>`).join('')}</div>`}
     <div id="res-indicadores" ${modo === 'indicadores' ? '' : 'hidden'}>
@@ -3900,6 +3900,12 @@ function prepararReporte(){
   document.querySelectorAll('.seg, .panel > details').forEach(el => (el.closest('.panel > details') ? el.parentElement : el).style.display = 'none');
   const main = $('#main');
   main.style.padding = '18px 24px 24px';
+  if(REPORTE === 'fullkit'){   // la hoja Full Kit tal cual, sin lo que es para editar
+    if(!document.getElementById('estilo-fullkit')) document.head.insertAdjacentHTML('beforeend',
+      '<style id="estilo-fullkit">.rp-mas,.rp-x,.rp-quien,.rp-ayuda{display:none!important}.reporte{margin:0 auto}</style>');
+    document.body.dataset.listo = '1';
+    return;
+  }
   {
     const v = $('#v-resumen');
     v.querySelectorAll('h2.sec').forEach(el => el.style.display = 'none');
@@ -3937,6 +3943,7 @@ function menuTeams(b){
   m.innerHTML = `<div class="mt-tit">Enviar a Teams</div>
     <button data-vista="diaria">📅 Reporte diario<small>gráficas por día</small></button>
     <button data-vista="semanal">🗓️ Reporte semanal<small>gráficas por semana</small></button>
+    <button data-vista="fullkit">📋 Enviar Full Kit<small>aceros, BMW X5 y moldes · al grupo de Full Kit</small></button>
     <button data-vista="semana_anterior">📊 Semana anterior<small>cómo nos fue ${(() => { const h = fecha(D.hoy), dom = new Date(h); dom.setDate(h.getDate() - ((h.getDay() + 6) % 7) - 1); const lun = new Date(dom); lun.setDate(dom.getDate() - 6); return `del ${fCorta(isoDe(lun))} al ${fCorta(isoDe(dom))}`; })()} · ideal los lunes</small></button>`;
   const r = b.getBoundingClientRect();
   m.style.cssText = `position:fixed;top:${r.bottom + 6}px;left:${Math.max(8, r.right - 230)}px;z-index:60`;
@@ -3954,7 +3961,8 @@ document.getElementById('btn-teams').addEventListener('click', ev => {
   m.querySelectorAll('button').forEach(x => x.onclick = () => { m.remove(); enviarTeams(b, x.dataset.vista); });
 });
 async function enviarTeams(b, vista){
-  if(!confirm(`¿Enviar el reporte ${{diaria:'DIARIO', semanal:'SEMANAL', semana_anterior:'DE LA SEMANA ANTERIOR'}[vista]} del área al chat de Teams?`)) return;
+  if(!confirm(vista === 'fullkit' ? '¿Enviar el Estatus de FULL KIT al grupo de Full Kit en Teams?'
+                                    : `¿Enviar el reporte ${{diaria:'DIARIO', semanal:'SEMANAL', semana_anterior:'DE LA SEMANA ANTERIOR'}[vista]} del área al chat de Teams?`)) return;
   b.disabled = true; const antes = b.textContent; b.textContent = 'Enviando…';
   try {
     const headers = {'Content-Type':'application/json'};

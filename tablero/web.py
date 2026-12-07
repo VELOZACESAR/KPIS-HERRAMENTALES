@@ -163,11 +163,11 @@ def crear_app(ingestor):
     @app.get("/api/teams")
     def api_teams_estado():
         ultimos = db.consultar("SELECT TOP 5 fecha, estado, detalle, usuario FROM cesar.reporte_envio ORDER BY id DESC")
-        return _json({"configurado": bool(teams.url_flujo()), "ultimos": ultimos})
+        return _json({"configurado": bool(teams.url_flujo()), "fullkit": bool(teams.url_flujo("fullkit")), "ultimos": ultimos})
 
     @app.get("/api/teams/vista-previa/<seccion>")
     def api_teams_vista_previa(seccion):
-        if seccion not in dict(teams.SECCIONES):
+        if seccion not in dict(teams.SECCIONES + teams.SECCIONES_FULLKIT):
             return jsonify(error="Sección inválida"), 400
         try:
             vista = request.args.get("vista", "semanal")
