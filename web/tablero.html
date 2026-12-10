@@ -1919,7 +1919,8 @@ function tablaX5HTML(){
   const tm = sum(X.filas, 'matriceria'), tc = sum(X.filas, 'calidad');
   const celdaTot = (v, color, fuerte) => `<td class="n tot-c"><b class="${fuerte ? '' : 'suave'}">${fmt(v)}</b></td>`;
   // sets: un set de X5 = 1 lengüeta + 2 aceros laterales + 1 delanteral inox izquierda + 1 derecha + 1 delantera ramor
-  // + 1 extendida izquierda + 1 derecha. Sets de una pieza = total (matricería + calidad) ÷ lo que lleva un set; los de una
+  // + 1 extendida izquierda + 1 derecha. Los laterales llegan del servidor ya al doble de lo contado en el Excel (se
+  // cuentan por pareja). Sets de una pieza = total (matricería + calidad) ÷ lo que lleva un set; los de una
   // familia = los de su pieza más escasa; los sets X5 completos = los de la familia más escasa.
   const porSet = pieza => /ACEROS\s+LATERALES/i.test(pieza) ? 2 : 1;
   const setsPieza = r => Math.floor((r.matriceria + r.calidad) / porSet(r.pieza));

@@ -456,16 +456,28 @@ def enviados_a_cortar(hoy):
     return {"hoy": resumen(hoy), "ultimo_anterior": resumen(anteriores[-1]) if anteriores else None, "semanal": semanas}
 
 
+# En el Excel, los aceros laterales de parabrisas se cuentan por pareja: cada uno contado son 2 aceros (izquierdo y
+# derecho). El tablero muestra el total real (el doble) y un set lleva 2, así que sus sets = lo contado.
+def factor_x5(pieza):
+    return 2 if re.search(r"ACEROS\s+LATERALES", str(pieza or ""), re.I) else 1
+
+
 def inventario_x5():
     filas = db.consultar("SELECT pieza, matriceria, calidad FROM cesar.x5_inventario ORDER BY fila")
     if not filas:
         return None
-    hist = db.consultar("""SELECT fecha, SUM(matriceria) AS matriceria, SUM(calidad) AS calidad
-                           FROM cesar.x5_inventario_diario WHERE fecha >= ?
-                           GROUP BY fecha ORDER BY fecha""", dt.date.today() - dt.timedelta(days=90))
     # foto por pieza (la primera del día = inventario con que se cerró el día anterior): para sacar lo hecho por día
     por_pieza = db.consultar("""SELECT fecha, pieza, matriceria, calidad FROM cesar.x5_inventario_diario
                                 WHERE fecha >= ? ORDER BY fecha, pieza""", dt.date.today() - dt.timedelta(days=400))
-    return {"filas": [{"pieza": r["pieza"], "matriceria": r["matriceria"] or 0, "calidad": r["calidad"] or 0} for r in filas],
-            "historial": [{"fecha": r["fecha"].isoformat(), "matriceria": r["matriceria"], "calidad": r["calidad"]} for r in hist],
-            "fotos_pieza": [[r["fecha"].isoformat(), r["pieza"], r["matriceria"] or 0, r["calidad"] or 0] for r in por_pieza]}
+    hist = {}
+    desde_hist = dt.date.today() - dt.timedelta(days=90)
+    for r in por_pieza:
+        if r["fecha"] >= desde_hist:
+            h = hist.setdefault(r["fecha"], [0, 0])
+            h[0] += (r["matriceria"] or 0) * factor_x5(r["pieza"])
+            h[1] += (r["calidad"] or 0) * factor_x5(r["pieza"])
+    return {"filas": [{"pieza": r["pieza"], "matriceria": (r["matriceria"] or 0) * factor_x5(r["pieza"]),
+                       "calidad": (r["calidad"] or 0) * factor_x5(r["pieza"])} for r in filas],
+            "historial": [{"fecha": f.isoformat(), "matriceria": m, "calidad": c} for f, (m, c) in sorted(hist.items())],
+            "fotos_pieza": [[r["fecha"].isoformat(), r["pieza"], (r["matriceria"] or 0) * factor_x5(r["pieza"]),
+                             (r["calidad"] or 0) * factor_x5(r["pieza"])] for r in por_pieza]}
