@@ -445,6 +445,8 @@ def enviados_a_cortar(hoy):
                 "prioridad": dict(d["prioridad"]) if d else {}, "material": dict(d["material"]) if d else {}}
 
     anteriores = sorted(f for f in por_dia if f < hoy)
+    sc = screens_pedidos(filas_material=db.consultar(
+        "SELECT fecha, material, marcos FROM cesar.pedidos_corte WHERE fecha IS NOT NULL"), hoy=hoy)
     lunes = hoy - dt.timedelta(days=hoy.weekday())
     semanas = []
     for k in range(11, -1, -1):
@@ -453,7 +455,31 @@ def enviados_a_cortar(hoy):
         semanas.append({"etiqueta": f"Sem {ini.isocalendar()[1]}", "desde": ini.isoformat(),
                         "p1": sum(x["prioridad"].get("Prioridad1", 0) for x in dias if x),
                         "p2": sum(x["prioridad"].get("Prioridad2", 0) for x in dias if x)})
-    return {"hoy": resumen(hoy), "ultimo_anterior": resumen(anteriores[-1]) if anteriores else None, "semanal": semanas}
+    return {"hoy": resumen(hoy), "ultimo_anterior": resumen(anteriores[-1]) if anteriores else None, "semanal": semanas,
+            "screens": sc}
+
+
+# Screens solicitados (Control de pedidos, hoja Historial Cortes, columna Material): "Marquillas" son trazabilidades y
+# cada una de la cantidad son 11 screens; "Posicionador" son posicionadores y la cantidad se toma tal cual.
+SCREENS_MATERIAL = (("trazabilidades", r"MARQUILLA", 11), ("posicionadores", r"POSICIONADOR", 1))
+
+
+def screens_pedidos(filas_material, hoy):
+    por_dia = defaultdict(lambda: {k: 0 for k, _, _ in SCREENS_MATERIAL})
+    for r in filas_material:
+        mat = norm(r["material"])
+        for clave, patron, factor in SCREENS_MATERIAL:
+            if re.search(patron, mat):
+                n = (r["marcos"] or 0) * factor
+                por_dia[r["fecha"]][clave] += int(n) if float(n).is_integer() else n
+                break
+
+    def resumen(f):
+        d = dict(por_dia.get(f) or {k: 0 for k, _, _ in SCREENS_MATERIAL})
+        return {"fecha": f.isoformat(), **d, "total": sum(d.values())}
+
+    anteriores = sorted(f for f in por_dia if f < hoy and sum(por_dia[f].values()))
+    return {"hoy": resumen(hoy), "ultimo_anterior": resumen(anteriores[-1]) if anteriores else None}
 
 
 # En el Excel, los aceros laterales de parabrisas se cuentan por pareja: cada uno contado son 2 aceros (izquierdo y
