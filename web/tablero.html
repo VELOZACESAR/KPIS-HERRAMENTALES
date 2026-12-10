@@ -1218,16 +1218,16 @@ function dibujarResumen(){
         return `<span class="${propia?'propia':''}" title="${fLarga(d.fecha)}: vacía = ${resp}">${inputManual(claveCapDia(d.fecha), null, resp)}</span>`; }).join('')}</div>`;
     const filas = dias.map(d => {
       const c = capDeDia(s, d.info), cap = c ? c : null, ret = retPisoDia(d.fecha), e = estadoAceros(cmpDe(d), cap || 0);
-      return {cap, ret, item:{etiqueta: d.hoy ? 'Hoy' : fCorta(d.fecha), segs: d.total ? {'Aceros producidos': cmpDe(d)} : {}, total:cmpDe(d), etiquetaValor: d.futuro ? '' : (enPuntos(d.fecha) ? `${fmt(cmpDe(d))} pts` : undefined),
+      return {cap, ret, item:{etiqueta: d.hoy ? 'Hoy' : fCorta(d.fecha), segs: d.total ? {'Aceros producidos': cmpDe(d)} : {}, total:cmpDe(d), etiquetaValor: d.futuro ? '' : undefined,
         sub: d.hoy ? 'en curso' : cap && !d.futuro ? `${fmt(e.pct*100)} %` : (d.nota || ''), subColor: cap && !d.futuro && !d.hoy ? COLOR_EST[e.cls] : 'var(--muted)',
         tip: tipSegs(fLarga(d.fecha) + (d.total ? ' · aceros por material' : ''), d.segs, tipProduccion(d, cap, ret))}};
     });
     $('#res-titulo').textContent = `Producción ${s.etiqueta} vs. capacidad`;
     const hayPlan = dias.some(d => enPuntos(d.fecha));
     $('#res-leyenda').innerHTML = `<div class="legend"><span><i style="background:${PALETA[0]}"></i>${hayPlan ? 'Fabricado (puntos)' : 'Aceros producidos'}</span>` +
-      (hayPlan ? `<span><i class="linea punteada" style="color:${COLOR_PLAN}"></i>Asignado en el plan (puntos)</span>` : '') + `${leyendaLineas}</div>`;
+      `<span><i class="linea punteada" style="color:${COLOR_RETENIDAS}"></i>Capacidad del día</span>${leyendaLineas}</div>`;
     barrasApiladas(cont, filas.map(x => x.item), {sub:true, alto:280, aria:`Producción por día de la ${s.etiqueta}`, orden:['Aceros producidos'], colores:{'Aceros producidos': PALETA[0]},
-      lineas:[...(hayPlan ? [{vals:dias.map(d => planPts(d.fecha)), color:COLOR_PLAN, etiquetas:'ultima', punteada:true}] : []),
+      lineas:[{vals:filas.map(x=>x.cap), color:COLOR_RETENIDAS, etiquetas:'ultima', punteada:true},
               {vals:filas.map(x=>x.ret), color:COLOR_META, etiquetas:'todas'}]});
     return;
   }
@@ -2025,7 +2025,7 @@ function dibujarProduccion(){
   $('#prod-volver').hidden = !enZoom;
   const barraDia = d => {
     const cap = capDeDiaIso(d.fecha) || null, ret = retDia(d.fecha), e = estadoAceros(cmpDe(d), cap || 0);
-    return {cap, ret, plan: planPts(d.fecha), item:{etiqueta: d.hoy ? 'Hoy' : fCorta(d.fecha), segs:d.segs_cmp || d.segs, total:cmpDe(d), etiquetaValor: d.futuro ? '' : (enPuntos(d.fecha) ? `${fmt(cmpDe(d))} pts` : undefined),
+    return {cap, ret, plan: planPts(d.fecha), item:{etiqueta: d.hoy ? 'Hoy' : fCorta(d.fecha), segs:d.segs_cmp || d.segs, total:cmpDe(d), etiquetaValor: d.futuro ? '' : undefined,
       sub: d.hoy ? 'en curso' : cap && !d.futuro ? `${fmt(e.pct*100)} %` : (d.nota || ''), subColor: cap && !d.futuro && !d.hoy ? COLOR_EST[e.cls] : 'var(--muted)',
       tip: tipSegs(fLarga(d.fecha) + (d.total ? ' · aceros por material' : ''), d.segs, tipProduccion(d, cap, ret))}};
   };
@@ -2064,13 +2064,11 @@ function dibujarProduccion(){
   $('#prod-titulo').textContent = titulo;
   $('#prod-sub').textContent = sub || (A.capacidad_desde ? `Barras y capacidad en PUNTOS desde el ${fCorta(A.capacidad_desde)} (Planificador: lateral 1, parabrisas/posterior 3, GURKHA 5…); antes, en aceros. El detalle de cada barra dice cuántos aceros fueron.` : '');
   $('#prod-leyenda').innerHTML = leyendaMat(matsPresentes(filas.map(x => x.item)),
-    `<span><i class="linea punteada" style="color:${COLOR_META}"></i>${porDia ? 'Capacidad del día' : 'Capacidad (suma de la capacidad de cada día)'}</span>` +
-    (porDia && filas.some(x => x.plan != null) ? `<span><i class="linea punteada" style="color:${COLOR_PLAN}"></i>Asignado en el plan (puntos)</span>` : '') +
-    `<span><i class="linea" style="background:${COLOR_RETENIDAS}"></i>${retPisoPorDia() ? 'Piezas retenidas/refundidas en piso' : 'Piezas retenidas'}</span>`);
+    `<span><i class="linea punteada" style="color:${COLOR_RETENIDAS}"></i>${porDia ? 'Capacidad del día' : 'Capacidad (suma de la capacidad de cada día)'}</span>` +
+    `<span><i class="linea" style="background:${COLOR_META}"></i>${retPisoPorDia() ? 'Piezas retenidas/refundidas en piso' : 'Piezas retenidas'}</span>`);
   barrasApiladas($('#ch-prod'), filas.map(x => x.item), {sub:true, alto:300, aria:'Producción de aceros vs. capacidad', onClick,
-    lineas:[{vals:filas.map(x=>x.cap), color:COLOR_META, etiquetas:'ultima', punteada:true},
-            ...(porDia && filas.some(x => x.plan != null) ? [{vals:filas.map(x => x.plan), color:COLOR_PLAN, etiquetas:'ultima', punteada:true}] : []),
-            {vals:filas.map(x=>x.ret), color:COLOR_RETENIDAS, etiquetas:'todas'}]});
+    lineas:[{vals:filas.map(x=>x.cap), color:COLOR_RETENIDAS, etiquetas:'ultima', punteada:true},
+            {vals:filas.map(x=>x.ret), color:COLOR_META, etiquetas:'todas'}]});
   $('#prod-cap-fila').innerHTML = celdas ? capFilaHTML(tituloCeldas, celdas) : '';
 }
 
