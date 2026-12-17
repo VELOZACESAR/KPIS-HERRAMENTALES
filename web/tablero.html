@@ -1919,10 +1919,10 @@ function tablaX5HTML(){
   const tm = sum(X.filas, 'matriceria'), tc = sum(X.filas, 'calidad');
   const celdaTot = (v, color, fuerte) => `<td class="n tot-c"><b class="${fuerte ? '' : 'suave'}">${fmt(v)}</b></td>`;
   // sets: un set de X5 = 1 lengüeta + 2 aceros laterales + 1 delanteral inox izquierda + 1 derecha + 1 delantera ramor
-  // + 1 extendida izquierda + 1 derecha. Los laterales llegan del servidor ya al doble de lo contado en el Excel (se
-  // cuentan por pareja). Sets de una pieza = total (matricería + calidad) ÷ lo que lleva un set; los de una
+  // + 1 extendida izquierda + 1 derecha. Los laterales se muestran como en el Excel, que los cuenta por pareja: cada uno
+  // contado ya es el par de un set. Sets de una pieza = total (matricería + calidad) ÷ lo que lleva un set; los de una
   // familia = los de su pieza más escasa; los sets X5 completos = los de la familia más escasa.
-  const porSet = pieza => /ACEROS\s+LATERALES/i.test(pieza) ? 2 : 1;
+  const porSet = pieza => 1;
   const setsPieza = r => Math.floor((r.matriceria + r.calidad) / porSet(r.pieza));
   const setsFam = Object.fromEntries(Object.entries(fams).map(([f, rs]) => [f, Math.min(...rs.map(setsPieza))]));
   const setsX5 = Math.min(...Object.values(setsFam)), limita = Object.keys(setsFam).find(f => setsFam[f] === setsX5);
@@ -1932,7 +1932,7 @@ function tablaX5HTML(){
     const color = op.colores[f], m = sum(rs, 'matriceria'), c = sum(rs, 'calidad'), unica = rs.length === 1 && rs[0].detalle === 'Única';
     return `<tbody class="x5-fam" style="--c:${color}">
       <tr class="fam"><td><span class="x5-nom">${esc(f)}</span></td><td class="n">${fmt(m)}</td><td class="n">${fmt(c)}</td>${celdaTot(m + c, color, true)}${celdaSets(setsFam[f], true)}</tr>
-      ${unica ? '' : rs.map(r => `<tr class="det"><td>${esc(r.detalle)}${porSet(r.pieza) > 1 ? ` <small class="x5-xset">(${porSet(r.pieza)} por set)</small>` : ''}</td><td class="n">${fmt(r.matriceria)}</td><td class="n">${fmt(r.calidad)}</td>${celdaTot(r.matriceria + r.calidad, color, false)}${celdaSets(setsPieza(r), false)}</tr>`).join('')}
+      ${unica ? '' : rs.map(r => `<tr class="det"><td>${esc(r.detalle)}${/ACEROS\s+LATERALES/i.test(r.pieza) ? ' <small class="x5-xset">(contados por pareja)</small>' : ''}</td><td class="n">${fmt(r.matriceria)}</td><td class="n">${fmt(r.calidad)}</td>${celdaTot(r.matriceria + r.calidad, color, false)}${celdaSets(setsPieza(r), false)}</tr>`).join('')}
     </tbody>`; }).join('');
   return `<div class="x5-resumen"><div class="x5-sets"><b>${fmt(setsX5)}</b><span>sets X5 completos${limita ? ` · limita ${esc(piezaLimita ? piezaLimita.detalle.toLowerCase() : limita)}` : ''}</span></div><div><b>${fmt(tm + tc)}</b><span>aceros en inventario</span></div><div><b>${fmt(tm)}</b><span>en matricería</span></div><div><b>${fmt(tc)}</b><span>en calidad (piso)</span></div></div>
         <div class="tabla"><table class="tx5r"><thead><tr><th>Pieza</th><th class="n">Matricería</th><th class="n">Calidad</th><th class="n">Total</th><th class="n">Sets</th></tr></thead>

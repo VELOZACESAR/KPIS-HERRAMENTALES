@@ -482,10 +482,11 @@ def screens_pedidos(filas_material, hoy):
     return {"hoy": resumen(hoy), "ultimo_anterior": resumen(anteriores[-1]) if anteriores else None}
 
 
-# En el Excel, los aceros laterales de parabrisas se cuentan por pareja: cada uno contado son 2 aceros (izquierdo y
-# derecho). El tablero muestra el total real (el doble) y un set lleva 2, así que sus sets = lo contado.
+# En el Excel, los aceros laterales de parabrisas se cuentan por pareja (cada uno contado = izquierdo + derecho).
+# El 10-dic se mostraban al doble, pero la tabla debe decir lo mismo que el Excel (pedido 17-dic): se muestran tal cual
+# y en la página sus sets = lo contado (una pareja = un set).
 def factor_x5(pieza):
-    return 2 if re.search(r"ACEROS\s+LATERALES", str(pieza or ""), re.I) else 1
+    return 1
 
 
 def inventario_x5():
